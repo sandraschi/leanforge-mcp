@@ -42,11 +42,17 @@ class DatabaseConfig:
 @dataclass
 class LLMTierConfig:
     provider: str = "ollama"
-    model: str = "deepseek-prover-v2:7b"
+    model: str = "qwen3.8:27b"
     base_url: str = "http://localhost:11434/v1"
     api_key_env: str = ""
-    max_tokens: int = 2048
+    max_tokens: int = 4096
     temperature: float = 0.7
+    # USD per 1M tokens, for the job cost meter. 0 for local models.
+    price_in: float = 0.0
+    price_out: float = 0.0
+    # Seconds before one LLM call is abandoned, and how often it is retried.
+    timeout: int = 300
+    retries: int = 2
 
 
 @dataclass
@@ -55,19 +61,23 @@ class LLMConfig:
     tier2: LLMTierConfig = field(
         default_factory=lambda: LLMTierConfig(
             provider="openai_compat",
-            model="deepseek/deepseek-v4-flash",
-            base_url="https://api.deepseek.com/v1",
+            model="deepseek-v4-flash",
+            base_url="https://api.deepseek.com",
             api_key_env="DEEPSEEK_API_KEY",
-            max_tokens=4096,
+            max_tokens=8192,
+            price_in=0.14,
+            price_out=0.28,
         )
     )
     tier3: LLMTierConfig = field(
         default_factory=lambda: LLMTierConfig(
             provider="anthropic",
-            model="claude-fable-5",
+            model="claude-fable-5-2",
             api_key_env="ANTHROPIC_API_KEY",
             max_tokens=8192,
             temperature=1.0,
+            price_in=10.0,
+            price_out=50.0,
         )
     )
 
@@ -78,6 +88,13 @@ class AgentConfig:
     max_turns: int = 100
     escalate_to_tier2_after: int = 20
     escalate_to_tier3_after: int = 60
+    # Highest tier automatic escalation may reach. Tier 3 only when a job
+    # explicitly starts there or this is raised to 3.
+    max_tier: int = 2
+    # Hard cost cap per job in USD (0 = no cap). Enforced before every LLM call.
+    max_cost_usd: float = 1.0
+    # Zero-token automation pass before any LLM call.
+    hammer: bool = True
 
 
 @dataclass
@@ -131,18 +148,16 @@ def load_config(path: Path) -> Config:
     if "database" in raw:
         config.database = DatabaseConfig(**raw["database"])
     if "agent" in raw:
-        config.agent = AgentConfig(**raw["agent"])
+        config.agent = AgentConfig(**{k: v for k, v in raw["agent"].items() if k in AgentConfig.__dataclass_fields__})
     if "server" in raw:
         config.server = ServerConfig(**raw["server"])
     if "logging" in raw:
         config.logging = LoggingConfig(**raw["logging"])
     if "llm" in raw:
         llm_raw = raw["llm"]
-        if "tier1" in llm_raw:
-            config.llm.tier1 = LLMTierConfig(**llm_raw["tier1"])
-        if "tier2" in llm_raw:
-            config.llm.tier2 = LLMTierConfig(**llm_raw["tier2"])
-        if "tier3" in llm_raw:
-            config.llm.tier3 = LLMTierConfig(**llm_raw["tier3"])
+        for name in ("tier1", "tier2", "tier3"):
+            if name in llm_raw:
+                known = {k: v for k, v in llm_raw[name].items() if k in LLMTierConfig.__dataclass_fields__}
+                setattr(config.llm, name, LLMTierConfig(**known))
 
     return config
