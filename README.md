@@ -8,7 +8,7 @@
 [![Status: Phase B complete](https://img.shields.io/badge/status-Phase%20B%20complete-brightgreen)](docs/ASSESSMENT_2026-06-24.md)
 [![AlphaProof Nexus](https://img.shields.io/badge/inspired%20by-AlphaProof%20Nexus-informational)](https://arxiv.org/abs/2605.22763)
 
-MCP server for AI-driven formal proof search in Lean 4. Submit a theorem with `sorry`; get back a machine-verified proof. Implements Agent A from [AlphaProof Nexus](https://arxiv.org/abs/2605.22763) (DeepMind, May 2026).
+MCP server for AI-driven formal proof search in Lean 4. Submit a theorem with `sorry`; get back a machine-verified proof. Follows the basic agent (Agent A) of [AlphaProof Nexus](https://arxiv.org/abs/2605.22763) (DeepMind, May 2026), in simplified form: see [docs/ALPHAPROOF_NEXUS.md](docs/ALPHAPROOF_NEXUS.md) for what matches the paper and what does not.
 
 **Stack:** Python 3.12+ . FastMCP 3.4+ . FastAPI . React/Vite . Tailwind . Zustand . Biome . Lean 4 / Mathlib
 
@@ -43,7 +43,7 @@ theorem sum_formula (n : ℕ) : 2 * ∑ i ∈ Finset.range (n + 1), i = n * (n +
   | succ n ih => rw [Finset.sum_range_succ]; ring_nf; linarith
 ```
 
-The compiler is the only oracle -- if it compiles without `sorry`, the proof is correct.
+A sorry-free compile is necessary but not sufficient: an LLM will take any path the compiler accepts, including adding an axiom or editing a definition. Every candidate therefore also passes an acceptance audit (`core/audit.py`): no new axioms, instances, attributes or compile-time code, the original statements and definitions unchanged as Lean elaborates them, and only Lean's three standard axioms used. Before any model is called, Lean's own `try?` is asked for a proof of each `sorry` at zero token cost. For results you intend to claim, add `verify_proof` (independent verified kernels) and a human check that the statement says what you meant.
 
 ---
 
@@ -154,9 +154,9 @@ See [INSTALL.md](INSTALL.md) for the Lean + Mathlib workspace setup (~4GB, one-t
 |-------|------|--------|
 | **A** | Core loop: LLM proposes, Lean judges, error feeds back | Done |
 | **B** | Correctness hardening, edge case handling, timeout tuning | **Done (2026-07-09)** -- tamper guard closed against default-arg truncation and a decoy-duplicate attack, cross-process job ownership/cancellation fixed, stateless-prompting mitigations added. 56/56 tests passing on real hardware. See [docs/ASSESSMENT_2026-06-24.md](docs/ASSESSMENT_2026-06-24.md) |
-| **C** | **Performance and safety**: REPL worker pool (compile-time is the real bottleneck), LLM timeout/retry, token/cost accounting (hard gate before any batch run) | In progress -- see [TODO.md](TODO.md) |
-| **D** | **Multi-agent parallel scheduling** (Agent B from paper) -- run N loops in parallel, first to finish wins | Planned |
-| **E** | **Self-critique step** -- LLM reviews its own proof before compile, catches obvious errors early | Planned |
+| **C** | **Performance and safety**: acceptance audit, LLM timeout/retry, token/cost accounting with a per-job cap, zero-token hammer pass, Lean 4.35 workspace | Done 2026-11-16 except compile speed (about 30 s per turn warm, 2 to 3 min cold): header snapshot or REPL pool still open -- see [docs/DEEP_ANALYSIS_2026-11-11.md](docs/DEEP_ANALYSIS_2026-11-11.md) |
+| **D** | **Parallel subagents** -- N independent loops, first to finish wins. This is part of the paper's Agent A, not a later agent | Done (since Phase A) |
+| **E** | **Episodes** -- the paper's actual loop: multi-turn sessions with step-by-step reasoning, several edits per session, and a lessons-learned comment written into the file between sessions | Planned (next) |
 | **F** | **Webapp proof explorer** -- interactive tree view of attempted proof paths, live tactic streaming | Planned |
 | **G** | **Premise selection** -- before generating tactics, search Mathlib for relevant lemmas | Planned |
 | **H** | **Cumulative context windowing** -- smart summarization of long error chains instead of blind concatenation | Planned |
@@ -167,17 +167,17 @@ See [INSTALL.md](INSTALL.md) for the Lean + Mathlib workspace setup (~4GB, one-t
 ### What each phase enables
 
 **A + B** let you submit a theorem and get a proof back on the other end.
-It works, it's useful, but it's single-threaded, pays a full compile per
+It runs parallel subagents, but each turn is stateless and pays a full compile per
 turn, and has no spend controls -- Phase C closes those gaps.
 
-**D** changes the game: N parallel agents means wall-clock time drops from
+**D** is already in place. N parallel agents means wall-clock time drops from
 "however long one LLM takes" to "however long the fastest of N LLMs takes."
 For hard theorems where the LLM wanders into dead ends, this is the
 difference between 5 minutes and 30 seconds.
 
-**E** prevents the LLM from wasting compiles on obviously wrong tactics.
-Cheap to add (one extra LLM call per attempt) and the paper shows it
-improves solve rate by ~15 percentage points on Agent A alone.
+**E** gives the model memory within a session and a durable summary across sessions.
+The paper's basic agent works this way; the current one-edit-per-call loop is a simplification
+of it. (An earlier version of this README cited a 15 point gain for a self-critique step. The paper contains no such experiment.)
 
 **F** is the user-facing payoff: instead of staring at "status: running"
 and polling, you watch the LLM try tactics in real time, see which paths
