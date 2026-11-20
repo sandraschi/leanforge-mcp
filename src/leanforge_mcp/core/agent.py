@@ -14,6 +14,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from leanforge_mcp.core.audit import ConstFact, compare, forbidden_additions
 from leanforge_mcp.core.lean_lexer import extract_signatures
 
 if TYPE_CHECKING:
@@ -33,7 +34,10 @@ RULES:
 2. You may introduce helper lemmas (using `lemma` or `have`) before `sorry`
 3. Use Mathlib tactics: simp, ring, linarith, omega, exact, apply, induction, cases, rw
 4. If stuck, try a completely different proof strategy
-5. Respond ONLY with a search-replace block in this exact format:
+5. Do NOT add axioms, instances, attributes (`@[...]`), notation, macros,
+   `set_option`, `#eval` or imports, and do not change existing definitions.
+   Such edits are rejected automatically and waste your turn.
+6. Respond ONLY with a search-replace block in this exact format:
 
 <<<REPLACE
 [exact text to replace, copied verbatim from the file]
@@ -81,6 +85,26 @@ class SubagentResult:
     final_source: str
     attempts: list[Attempt] = field(default_factory=list)
     failure_reason: str = ""
+    # Audit facts of the accepted file (core/audit.py); None without an oracle.
+    facts: dict[str, ConstFact] | None = None
+
+
+@dataclass(frozen=True)
+class Oracle:
+    """What every candidate of one job is judged against (core/audit.py).
+
+    original: the submitted file, the reference for the lexical guard.
+    baseline: Lean's own facts about the original file (kinds, hashes of
+        elaborated types and values), the reference for the semantic audit.
+    """
+
+    original: str
+    baseline: dict[str, ConstFact]
+
+
+# After this many LLM transport failures in a row a subagent gives up instead
+# of burning its whole turn budget on a model that is not answering.
+MAX_CONSECUTIVE_LLM_ERRORS = 3
 
 
 def extract_statement(source: str) -> str:
@@ -220,11 +244,17 @@ async def run_subagent(
     max_turns: int,
     on_attempt: AttemptHook | None = None,
     is_cancelled: CancelPoll | None = None,
+    oracle: Oracle | None = None,
 ) -> SubagentResult:
     """
     Single subagent: loop LLM propose → Lean compile until proven or budget exhausted.
     If on_attempt is provided, each completed turn is persisted via that callback.
+    With an oracle, every candidate passes the lexical guard before it is
+    compiled and the semantic audit after; an edit that fails either is
+    discarded and the file reverts to its previous state.
     """
+    from leanforge_mcp.core.llm_client import BudgetExceeded, NoUsableTier
+
     if lean.setup_in_progress:
         return SubagentResult(
             agent_index=agent_index,
@@ -248,6 +278,7 @@ async def run_subagent(
     # own turn loop (not persisted -- each subagent's run is independent):
     seen_edits: dict[str, str] = {}  # hash(old,new) -> error, for exact-repeat detection
     failed_strategies: list[tuple[str, str]] = []  # (tactic snippet, error class), deduped
+    llm_errors_in_a_row = 0
 
     logger.info("Subagent %d starting, max_turns=%d", agent_index, max_turns)
 
@@ -290,11 +321,34 @@ async def run_subagent(
 
         try:
             response = await llm.complete(system=SYSTEM_PROMPT, user=user_message)
+            llm_errors_in_a_row = 0
+        except (BudgetExceeded, NoUsableTier) as exc:
+            # Not a proof failure and not retryable: stop this subagent now.
+            logger.info("Subagent %d stopping at turn %d: %s", agent_index, turn, exc)
+            if on_attempt:
+                await on_attempt(agent_index, turn, source, f"STOPPED: {exc}", model_used, False)
+            return SubagentResult(
+                agent_index=agent_index,
+                proven=False,
+                final_source=source,
+                attempts=attempts,
+                failure_reason=str(exc),
+            )
         except Exception as exc:
             logger.warning("Subagent %d LLM error at turn %d: %s", agent_index, turn, exc)
-            last_error = f"LLM error: {exc}"
+            llm_errors_in_a_row += 1
+            # last_error is left alone: a transport error is not compiler
+            # feedback and must not be shown to the model as if it were.
             if on_attempt:
                 await on_attempt(agent_index, turn, source, f"LLM_ERROR: {exc}", model_used, False)
+            if llm_errors_in_a_row >= MAX_CONSECUTIVE_LLM_ERRORS:
+                return SubagentResult(
+                    agent_index=agent_index,
+                    proven=False,
+                    final_source=source,
+                    attempts=attempts,
+                    failure_reason=f"LLM unavailable ({model_used}): {exc}",
+                )
             await llm.maybe_escalate(turn)
             continue
 
@@ -375,9 +429,47 @@ async def run_subagent(
                 await on_attempt(agent_index, turn, source, f"TAMPER_REJECTED: {violation}", model_used, False)
             continue
 
-        source = new_source
+        # Lexical guard: constructs that run code at compile time or change
+        # what existing names mean never reach the compiler.
+        if oracle is not None:
+            blocked = forbidden_additions(oracle.original, new_source)
+            if blocked:
+                last_error = (
+                    f"Your edit adds constructs that are not allowed in a proof: {', '.join(blocked)}. "
+                    "Use only tactics, terms and new helper lemmas. The edit was discarded; the file is unchanged."
+                )
+                seen_edits[edit_key] = last_error
+                if on_attempt:
+                    await on_attempt(
+                        agent_index, turn, source, f"GUARD_REJECTED: {', '.join(blocked)}", model_used, False
+                    )
+                continue
 
-        result = await lean.compile(source)
+        if oracle is not None:
+            result = await lean.compile(new_source, audit=True)
+            # Finished proofs get the full audit; work in progress is only
+            # checked for meaning drift (see audit.compare).
+            violations = compare(oracle.baseline, result.facts, final=result.proven)
+        else:
+            result = await lean.compile(new_source)
+            violations = []
+
+        if violations:
+            verdict = "AUDIT_REJECTED: " + " ".join(violations)
+            logger.warning("Subagent %d turn %d: %s", agent_index, turn, verdict)
+            last_error = (
+                "The acceptance audit rejected your edit: "
+                + " ".join(violations)
+                + " The edit was discarded; the file is unchanged. Prove the original statement as written."
+            )
+            seen_edits[edit_key] = last_error
+            attempts.append(Attempt(turn, new_source, verdict, model_used, False, "(discarded by audit)"))
+            if on_attempt:
+                await on_attempt(agent_index, turn, new_source, verdict, model_used, False)
+            await llm.maybe_escalate(turn)
+            continue
+
+        source = new_source
         compiler_output = result.error_message or "(no errors)"
 
         att = Attempt(
@@ -399,6 +491,7 @@ async def run_subagent(
                 proven=True,
                 final_source=source,
                 attempts=attempts,
+                facts=getattr(result, "facts", None),
             )
 
         last_error = result.error_message
@@ -428,6 +521,8 @@ async def run_parallel_agents(
     max_turns: int,
     on_attempt: AttemptHook | None = None,
     is_cancelled: CancelPoll | None = None,
+    oracle: Oracle | None = None,
+    failures: list[str] | None = None,
 ) -> SubagentResult | None:
     """
     Run N subagents concurrently. Return first proven result, or None if all fail.
@@ -441,7 +536,7 @@ async def run_parallel_agents(
     by checking the same flag after this returns.
     """
     tasks = [
-        asyncio.create_task(run_subagent(i, source, llm_factory(), lean, max_turns, on_attempt, is_cancelled))
+        asyncio.create_task(run_subagent(i, source, llm_factory(), lean, max_turns, on_attempt, is_cancelled, oracle))
         for i in range(n_agents)
     ]
 
@@ -456,6 +551,8 @@ async def run_parallel_agents(
                         t.cancel()
                     await asyncio.gather(*pending, return_exceptions=True)
                     return result
+                if failures is not None and result.failure_reason:
+                    failures.append(f"agent {result.agent_index}: {result.failure_reason}")
     except asyncio.CancelledError:
         for t in pending:
             t.cancel()
