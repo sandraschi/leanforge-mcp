@@ -11,7 +11,7 @@
         UvicornTarget = 'webapp.backend.main:app'
         WorkDir       = '.'
         PythonPath    = 'webapp\backend;src'
-        SyncExtras    = @('dev')
+        SyncExtras    = @('dev', 'web')
         SyncOnStart  = $true
         Env           = @{ WEB_PORT = '10867' }
     }
