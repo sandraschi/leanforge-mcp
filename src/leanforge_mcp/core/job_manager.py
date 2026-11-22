@@ -88,6 +88,9 @@ _MIGRATION_COLUMNS = {
     "owner_pid": "INTEGER",
     "owner_started_at": "REAL",
     "cancel_requested": "INTEGER NOT NULL DEFAULT 0",
+    # JSON blob of measured facts about the run: tokens, cost, wall time,
+    # hammer result, audit verdict, axioms. Written by Runner, read by the UI.
+    "stats": "TEXT",
 }
 
 
@@ -106,6 +109,14 @@ class JobRecord:
     owner_pid: int | None = None
     owner_started_at: float | None = None
     cancel_requested: int = 0
+    stats: str | None = None
+
+    @property
+    def stats_dict(self) -> dict:
+        try:
+            return json.loads(self.stats) if self.stats else {}
+        except ValueError:
+            return {}
 
 
 class JobManager:
@@ -243,6 +254,22 @@ class JobManager:
             )
             await db.commit()
         logger.info("Job %s COMPLETE", job_id)
+
+    async def merge_stats(self, job_id: str, stats: dict) -> None:
+        """Shallow-merge `stats` into the job's stats JSON."""
+        async with aiosqlite.connect(self.db_path) as db:
+            await self._configure_db(db)
+            async with db.execute("SELECT stats FROM jobs WHERE id=?", (job_id,)) as cursor:
+                row = await cursor.fetchone()
+            if row is None:
+                return
+            try:
+                current = json.loads(row[0]) if row[0] else {}
+            except ValueError:
+                current = {}
+            current.update(stats)
+            await db.execute("UPDATE jobs SET stats=? WHERE id=?", (json.dumps(current), job_id))
+            await db.commit()
 
     async def set_failed(self, job_id: str) -> None:
         async with aiosqlite.connect(self.db_path) as db:
