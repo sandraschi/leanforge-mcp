@@ -2,7 +2,7 @@
 
 ## Overview
 
-leanforge-mcp implements Agent A from the AlphaProof Nexus paper (arXiv:2605.22763) as an MCP server. This is the simplest agent configuration -- N independent subagents, no shared state, compiler feedback as the only oracle -- and it is sufficient to solve research-level problems given enough compute budget.
+leanforge-mcp implements Agent A from the AlphaProof Nexus paper (arXiv:2605.22763) as an MCP server. This is the simplest agent configuration -- N independent subagents, no shared state, compiler feedback as the only oracle -- and in the paper it solved the same nine open problems as the full system, with a frontier model and at higher cost on the hard ones. With smaller models it solved none of them. leanforge is a simplified version of it: see docs/ALPHAPROOF_NEXUS.md for the differences.
 
 ## The proof loop in detail
 
@@ -28,7 +28,7 @@ Key design decisions:
 
 **No shared state between subagents.** They diverge from the same start and explore different proof paths. Diversity of search is the point.
 
-**The compiler is the only truth.** Wrong proofs fail to compile. This eliminates hallucination at the proof level.
+**The compiler plus an audit is the truth.** Wrong proofs fail to compile, but a compiling file can still cheat (new axiom, edited definition, shadowed operation). Since 2026-11-16 every candidate passes a lexical guard before compiling and a Lean-side audit after (core/audit.py): original statements and definitions must be unchanged as Lean elaborates them, and a finished proof may depend only on propext, Classical.choice and Quot.sound. A rejected edit is discarded and the file reverts.
 
 **`sorry` as the contract boundary.** Agents fill `sorry` but never touch the theorem statement. leanforge-mcp enforces this by hashing the statement before and after each edit.
 
@@ -73,7 +73,7 @@ Each subagent tracks its own tier. Escalation is irreversible within a job:
 ```
 turns 0-19:   tier_1 (Ollama local, free)
 turns 20-59:  tier_2 (DeepSeek V4 Flash API)
-turns 60+:    tier_3 (Claude Fable 5 API)
+turns 60+:    tier_3 (Anthropic API) -- only if agent.max_tier = 3; the default cap is tier 2
 ```
 
 ## Job lifecycle
@@ -135,18 +135,22 @@ a trivial smoke compile.
 
 ## The compile invocation
 
+`lake env` is resolved once per server process; after that `lean <file>` is run directly with that environment (saves the `lake env` start-up on every turn). Temp files live in `<workspace>/.lf_tmp`. Child processes never inherit stdin, and a timeout kills the whole process tree. Trusted options are passed as `-D` flags, never written into the agent's file. Before any model call, one compile with `-DautoTry.onSorry=true` asks Lean's own `try?` for a proof of each `sorry` (core/hammer.py).
+
 ## Mathlib search
 
 `get_mathlib_search` wraps the [LeanSearch API](https://leansearch.net) -- natural language → Mathlib theorem names. Useful when stuck: find the right lemma name, pass as a hint to the next submit.
 
 ## Performance on Goliath
 
-| Problem tier | Typical turns | Wall time | Cost (tier 1) |
-|---|---|---|---|
-| Sanity (arithmetic) | 1-3 | 5-15s | $0 local |
-| MiniF2F easy | 5-20 | 1-3 min | $0 local |
-| MiniF2F hard | 20-80 | 5-20 min | ~$0.01 tier 2 |
-| PutnamBench | 50-200 | 20-60 min | ~$0.05-0.20 tier 2/3 |
-| Open Erdős problem | 100-1000+ | hours | ~$1-10 tier 3 |
+Measured figures are in docs/BENCHMARK_RESULTS.md. The table that used to be here (turns, wall time and cost per problem tier) was an estimate written before any job had run, and has been removed.
 
-With 4 parallel agents on 24 cores, wall time scales roughly as 1/N.
+
+
+
+
+
+
+
+
+
