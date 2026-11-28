@@ -19,7 +19,7 @@
 # workspace_dir = "C:\\path\\to\\leanforge_workspace"
 
 # Per-compile timeout in seconds (Mathlib compiles are slow; 120 is reasonable)
-compile_timeout = 120
+compile_timeout = 300
 
 # Cap concurrent Lean processes -- each loads Mathlib (~GBs RAM). 4 is safe on 64GB.
 max_concurrent_compiles = 4
@@ -50,12 +50,22 @@ max_turns = 100
 escalate_to_tier2_after = 20
 escalate_to_tier3_after = 60
 
+# Highest tier automatic escalation may reach (tier 3 only when a job starts there).
+max_tier = 2
+# Hard cost cap per job in USD, enforced before every LLM call (0 = no cap).
+max_cost_usd = 1.0
+# Zero-token automation pass (Lean's try? on every sorry) before any LLM call.
+# Needs a workspace on Lean >= 4.33.
+hammer = true
+# Acceptance audit on every candidate. Leave on; see core/audit.py.
+audit = true
+
 [llm.tier1]
 # Local Ollama -- free, ~15 tok/s on 4090
 # Pull model: ollama pull deepseek-prover-v2:7b
 # NOTE: /v1 suffix is REQUIRED -- Ollama serves the OpenAI-compatible API there
 provider = "ollama"
-model = "deepseek-prover-v2:7b"
+model = "qwen3.8:27b"
 base_url = "http://localhost:11434/v1"
 max_tokens = 2048
 temperature = 0.7
@@ -63,8 +73,11 @@ temperature = 0.7
 [llm.tier2]
 # DeepSeek API -- cheap, strong reasoning
 provider = "openai_compat"
-model = "deepseek/deepseek-v4-flash"
-base_url = "https://api.deepseek.com/v1"
+model = "deepseek-v4-flash"
+base_url = "https://api.deepseek.com"
+# USD per 1M tokens for the job cost meter. Check against the provider's price list.
+price_in = 0.14
+price_out = 0.28
 api_key_env = "DEEPSEEK_API_KEY"
 max_tokens = 4096
 temperature = 0.7
@@ -73,7 +86,9 @@ temperature = 0.7
 # Claude Fable 5 -- $10/M input, $50/M output
 # Reserve for hard open problems only
 provider = "anthropic"
-model = "claude-fable-5"
+model = "claude-fable-5-2"
+price_in = 10.0
+price_out = 50.0
 api_key_env = "ANTHROPIC_API_KEY"
 max_tokens = 8192
 temperature = 1.0
