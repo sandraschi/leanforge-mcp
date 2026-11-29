@@ -10,13 +10,16 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from typing import Protocol
 
-from leanforge_mcp.core.agent import run_parallel_agents
+from leanforge_mcp.core import hammer
+from leanforge_mcp.core.agent import Oracle, run_parallel_agents
+from leanforge_mcp.core.audit import ConstFact, axioms_summary, compare, forbidden_additions
 from leanforge_mcp.core.config import Config
 from leanforge_mcp.core.job_manager import JobManager
 from leanforge_mcp.core.lean_client import LeanClient
-from leanforge_mcp.core.llm_client import LLMClient
+from leanforge_mcp.core.llm_client import Budget, LLMClient
 
 logger = logging.getLogger(__name__)
 
@@ -69,14 +72,58 @@ class Runner:
         self._tasks: dict[str, asyncio.Task] = {}
         self._event_bus = event_bus
 
-    def _make_llm(self, start_tier: int) -> LLMClient:
-        """Factory producing a fresh LLMClient starting at the requested tier."""
+    def _make_llm(self, start_tier: int, budget: Budget | None = None) -> LLMClient:
+        """Factory producing a fresh LLMClient starting at the requested tier.
+
+        All subagents of one job share `budget`. Automatic escalation stops
+        at agent.max_tier; a job that explicitly starts higher may stay there.
+        """
         return LLMClient(
             config=self.config.llm,
             start_tier=start_tier,
             escalate_to_tier2_after=self.config.agent.escalate_to_tier2_after,
             escalate_to_tier3_after=self.config.agent.escalate_to_tier3_after,
+            max_tier=max(self.config.agent.max_tier, start_tier),
+            budget=budget,
         )
+
+    async def _hammer(
+        self, lean_source: str, oracle: Oracle
+    ) -> tuple[str | None, str, dict, dict[str, ConstFact] | None]:
+        """Zero-token pass: let Lean's own `try?` propose a tactic for every
+        `sorry` (core/hammer.py), apply the proposals, and audit the result.
+
+        Returns (proof, start_source, info, facts). proof is the finished file
+        when the proposals close everything and the audit passes, else None.
+        start_source is the best audited partial file to hand to the agents
+        (the original when nothing helped).
+        """
+        info: dict = {"ran": True, "suggestions": 0, "compiles": 1, "solved": False}
+        probe = await self.lean.compile(lean_source, options=hammer.OPTIONS)
+        blocks = hammer.parse_suggestions(probe.warnings)
+        info["suggestions"] = sum(len(r.groups) for r in blocks)
+        start = lean_source
+        if not info["suggestions"]:
+            return None, start, info, None
+        open_before = len(hammer.sorry_positions(lean_source))
+        for pick in range(hammer.MAX_PICKS):
+            applied = hammer.apply_suggestions(lean_source, blocks, pick)
+            if applied is None:
+                break
+            candidate, used = applied
+            if forbidden_additions(oracle.original, candidate):
+                continue
+            info["compiles"] += 1
+            res = await self.lean.compile(candidate, audit=True)
+            if compare(oracle.baseline, res.facts, final=res.proven):
+                continue
+            if res.proven:
+                info.update(solved=True, tactics=used)
+                return candidate, candidate, info, res.facts
+            if not res.errors and len(hammer.sorry_positions(candidate)) < open_before and start is lean_source:
+                start = candidate
+                info["partial"] = used
+        return None, start, info, None
 
     async def start_job(
         self,
@@ -112,6 +159,13 @@ class Runner:
     ) -> None:
         await self.jobs.set_running(job_id)
         self._pub(job_id, "running")
+        started = time.monotonic()
+        cfg = self.config.agent
+        budget = Budget(max_cost_usd=cfg.max_cost_usd)
+        # Measured facts about this run, stored on the job (jobs.stats) and
+        # returned by get_proof_status. Nothing here is an estimate.
+        stats: dict = {"audit": "enabled" if cfg.audit else "disabled"}
+        failures: list[str] = []
 
         async def on_attempt(agent_index, turn, src, output, model, success):
             await self.jobs.record_attempt(job_id, agent_index, turn, src, output, model, success)
@@ -120,26 +174,96 @@ class Runner:
         async def is_cancelled() -> bool:
             return await self.jobs.is_cancel_requested(job_id)
 
+        async def save_stats() -> None:
+            stats["wall_s"] = round(time.monotonic() - started, 1)
+            stats.update(budget.as_dict())
+            if failures:
+                stats["failures"] = failures[:8]
+            try:
+                await self.jobs.merge_stats(job_id, stats)
+            except Exception:
+                logger.exception("Job %s: could not store stats", job_id)
+
         try:
+            oracle: Oracle | None = None
+            source = lean_source
+            if cfg.audit:
+                # Baseline: what Lean says about the file as submitted. Also
+                # catches an ill-formed statement before a single token is spent.
+                base = await self.lean.compile(lean_source, audit=True)
+                if base.errors or base.facts is None:
+                    reason = (
+                        "The submitted file does not compile (fix the statement first)."
+                        if base.errors
+                        else "The acceptance audit could not run on the submitted file."
+                    )
+                    failures.append(reason)
+                    stats["baseline_error"] = base.error_message[:2000]
+                    await on_attempt(
+                        -1, 0, lean_source, f"BASELINE_FAILED: {reason}\n{base.error_message[:3000]}", "lean", False
+                    )
+                    await save_stats()
+                    await self.jobs.set_failed(job_id)
+                    self._pub(job_id, "failed")
+                    return
+                oracle = Oracle(original=lean_source, baseline=base.facts)
+                if base.proven:
+                    # Nothing left to prove; still subject to the axiom check.
+                    violations = compare(base.facts, base.facts, final=True)
+                    stats["axioms"] = axioms_summary(base.facts)
+                    if violations:
+                        failures.extend(violations)
+                        await save_stats()
+                        await self.jobs.set_failed(job_id)
+                        self._pub(job_id, "failed")
+                        return
+                    stats.update(solved_by="already proven", audit="passed")
+                    await save_stats()
+                    await self.jobs.set_complete(job_id, lean_source)
+                    self._pub(job_id, "complete")
+                    return
+
+            if cfg.hammer and oracle is not None:
+                proof, source, hinfo, hfacts = await self._hammer(lean_source, oracle)
+                stats["hammer"] = hinfo
+                if proof is not None:
+                    await on_attempt(-1, 0, proof, "(no errors)", "hammer", True)
+                    stats.update(solved_by="hammer", audit="passed", axioms=axioms_summary(hfacts))
+                    await save_stats()
+                    await self.jobs.set_complete(job_id, proof)
+                    self._pub(job_id, "complete")
+                    return
+
             result = await run_parallel_agents(
-                source=lean_source,
-                llm_factory=lambda: self._make_llm(tier),
+                source=source,
+                llm_factory=lambda: self._make_llm(tier, budget),
                 lean=self.lean,
                 n_agents=parallel_agents,
                 max_turns=max_turns,
                 on_attempt=on_attempt,
                 is_cancelled=is_cancelled,
+                oracle=oracle,
+                failures=failures,
             )
         except asyncio.CancelledError:
+            await save_stats()
             await self.jobs.set_cancelled(job_id)
             self._pub(job_id, "cancelled")
             logger.info("Job %s cancelled", job_id)
             raise
-        except Exception:
+        except Exception as exc:
             logger.exception("Job %s crashed", job_id)
+            failures.append(f"internal error: {exc}")
+            await save_stats()
             await self.jobs.set_failed(job_id)
             self._pub(job_id, "failed")
             return
+
+        if result and result.proven:
+            stats["solved_by"] = "agent"
+            if oracle is not None:
+                stats.update(audit="passed", axioms=axioms_summary(result.facts))
+        await save_stats()
 
         if result and result.proven:
             await self.jobs.set_complete(job_id, result.final_source)
