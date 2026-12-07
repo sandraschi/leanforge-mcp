@@ -27,3 +27,6 @@ mcpb/src/
 
 # assfix working snapshots -- regenerable, never commit (committed copy lives in docs/assess-reports/)
 reports/
+
+# editor and agent backup files
+*.bak_*
