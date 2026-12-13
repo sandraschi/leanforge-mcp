@@ -17,14 +17,51 @@ See LeanClient.ensure_workspace() and docs/ARCHITECTURE.md.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
+import shutil
 import sys
+import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from leanforge_mcp.core.audit import ConstFact, new_nonce, parse_audit, strip_audit_output, with_audit
+
 logger = logging.getLogger(__name__)
+
+# Errors that mean the workspace itself is broken (as opposed to slow, or the
+# submitted file being wrong). Only these may trigger the automatic repair.
+_WORKSPACE_BROKEN_RE = re.compile(
+    r"unknown module prefix|unknown package|object file .* does not exist|no such file or directory.*\.olean",
+    re.IGNORECASE,
+)
+
+
+# Options applied to every compile. autoImplicit is off, as in Mathlib: with
+# Lean's default (on), a misspelled name in a STATEMENT silently becomes a
+# universally quantified variable, and the job would then prove a different
+# theorem than the one intended. A lakefile's leanOptions do not apply to
+# `lean <file>`, so this has to be passed explicitly.
+BASE_OPTIONS = {"autoImplicit": "false"}
+
+
+def _kill_tree(pid: int) -> None:
+    """Kill a process and all its descendants. On Windows, killing `lake`
+    leaves its `lean` child running (and holding the temp file) otherwise."""
+    try:
+        import psutil
+
+        parent = psutil.Process(pid)
+        for p in [*parent.children(recursive=True), parent]:
+            try:
+                p.kill()
+            except psutil.Error:
+                pass
+    except Exception:
+        logger.debug("process tree kill failed for pid %s", pid, exc_info=True)
+
 
 # Lean's sorry warning. The quoting style around `sorry` is NOT stable across
 # Lean versions: Lean 4.31 emits backticks (declaration uses `sorry`), older
@@ -75,6 +112,12 @@ class CompileResult:
     warnings: list[str] = field(default_factory=list)
     raw_stderr: str = ""
     raw_stdout: str = ""
+    infos: list[str] = field(default_factory=list)
+    # Audit facts (constant name -> ConstFact) when compiled with audit=True
+    # and the audit block ran; None otherwise. See core/audit.py.
+    facts: dict[str, ConstFact] | None = None
+    timed_out: bool = False
+    elapsed: float = 0.0
 
     @property
     def proven(self) -> bool:
@@ -119,49 +162,138 @@ class LeanClient:
         self.setup_error = None
         self._setup_task = None
 
-    async def compile(self, source: str) -> CompileResult:
+        # Direct-lean fast path: the Lake environment resolved once, then
+        # `lean` invoked directly. `lake env` alone costs ~9 s per call on a
+        # warm Mathlib workspace (measured 2026-11-12), paid on every turn.
+        self._env: dict[str, str] | None = None
+        self._lean_exe: str | None = None
+        self._env_tried = False
+        self._env_lock = asyncio.Lock()
+        # Temp files live in a scratch dir, not the workspace root.
+        self.scratch = self.workspace_dir / ".lf_tmp"
+
+    async def _resolve_direct(self) -> None:
+        """Resolve LEAN_PATH etc. from `lake env` once. Falls back silently to
+        `lake env lean` per compile if anything about this fails."""
+        async with self._env_lock:
+            if self._env_tried:
+                return
+            self._env_tried = True
+            try:
+                code, out, _ = await self._run_lake(
+                    "env",
+                    sys.executable,
+                    "-c",
+                    "import os,json,sys;sys.stdout.write('LFENV'+json.dumps(dict(os.environ)))",
+                    timeout=300,
+                )
+                if code != 0 or "LFENV" not in out:
+                    return
+                env = json.loads(out.split("LFENV", 1)[1])
+                exe = shutil.which("lean", path=env.get("PATH") or env.get("Path"))
+                if exe and env.get("LEAN_PATH"):
+                    self._env = env
+                    self._lean_exe = exe
+                    logger.info("Direct lean invocation enabled (%s)", exe)
+            except Exception:
+                logger.exception("Could not resolve the Lake environment; using `lake env lean` per compile")
+
+    def sweep_stale(self, older_than_s: int = 3600) -> int:
+        """Delete leaked temp files older than an hour (another process sharing
+        this workspace may own younger ones)."""
+        removed = 0
+        cutoff = time.time() - older_than_s
+        for d in (self.workspace_dir, self.scratch):
+            if not d.is_dir():
+                continue
+            for p in d.glob("_lf_*.lean"):
+                try:
+                    if p.stat().st_mtime < cutoff:
+                        p.unlink()
+                        removed += 1
+                except OSError:
+                    pass
+        return removed
+
+    async def compile(
+        self,
+        source: str,
+        audit: bool = False,
+        timeout: int | None = None,
+        options: dict[str, str] | None = None,
+    ) -> CompileResult:
         """
-        Write source to a temp file inside the workspace, compile with
-        `lake env lean <file>`, capture output. Mathlib resolves because we run
-        inside the Lake project.
+        Write source to a temp file and compile it with the workspace's Lean
+        environment, so `import Mathlib` resolves.
+
+        audit=True appends the trusted audit block (core/audit.py) and fills
+        `CompileResult.facts`; audit output is stripped from everything else.
+        options are passed to Lean as `-D name=value` (trusted, set by
+        leanforge, never by the agent), e.g. {"autoTry.onSorry": "true"}.
         """
-        tmp_name = f"_lf_{uuid.uuid4().hex}.lean"
-        tmp_path = self.workspace_dir / tmp_name
+        nonce = new_nonce() if audit else ""
+        text = with_audit(source, nonce) if audit else source
+        limit = timeout or self.timeout
+        tmp_path = self.scratch / f"_lf_{uuid.uuid4().hex}.lean"
 
         async with self._sem:
+            started = time.monotonic()
             try:
-                tmp_path.write_text(source, encoding="utf-8")
+                self.scratch.mkdir(parents=True, exist_ok=True)
+                tmp_path.write_text(text, encoding="utf-8", newline="\n")
 
+                await self._resolve_direct()
+                flags = [f"-D{k}={v}" for k, v in {**BASE_OPTIONS, **(options or {})}.items()]
+                if self._lean_exe:
+                    argv = [self._lean_exe, *flags, str(tmp_path)]
+                else:
+                    argv = [str(self.lake_path), "env", "lean", *flags, str(tmp_path)]
+                # stdin is never inherited: under the stdio transport the
+                # server's stdin is the MCP channel itself.
                 proc = await asyncio.create_subprocess_exec(
-                    str(self.lake_path),
-                    "env",
-                    "lean",
-                    str(tmp_path),
+                    *argv,
                     cwd=str(self.workspace_dir),
+                    env=self._env,
+                    stdin=asyncio.subprocess.DEVNULL,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                 )
 
                 try:
-                    stdout_bytes, stderr_bytes = await asyncio.wait_for(proc.communicate(), timeout=self.timeout)
+                    stdout_bytes, stderr_bytes = await asyncio.wait_for(proc.communicate(), timeout=limit)
                 except TimeoutError:
-                    proc.kill()
-                    await proc.communicate()
-                    logger.warning("Lean compile timed out after %ds", self.timeout)
+                    _kill_tree(proc.pid)
+                    try:
+                        await asyncio.wait_for(proc.communicate(), timeout=15)
+                    except TimeoutError:
+                        pass
+                    logger.warning("Lean compile timed out after %ds", limit)
                     return CompileResult(
                         success=False,
                         has_sorry=False,
-                        errors=[f"Lean compile timed out after {self.timeout}s"],
+                        errors=[f"Lean compile timed out after {limit}s"],
+                        timed_out=True,
+                        elapsed=time.monotonic() - started,
                     )
 
                 # Lean reports diagnostics on stdout (file:line:col: error/warning),
                 # build/toolchain noise on stderr.
-                stdout = stdout_bytes.decode("utf-8", errors="replace")
-                stderr = stderr_bytes.decode("utf-8", errors="replace")
+                stdout = stdout_bytes.decode("utf-8", errors="replace").replace("\r\n", "\n")
+                stderr = stderr_bytes.decode("utf-8", errors="replace").replace("\r\n", "\n")
+                # Short stable name in diagnostics instead of the temp path.
+                stdout = stdout.replace(str(tmp_path), "proof.lean")
+                stderr = stderr.replace(str(tmp_path), "proof.lean")
+
+                facts = None
+                if audit:
+                    facts = parse_audit(stdout + "\n" + stderr, nonce)
+                    stdout = strip_audit_output(stdout, nonce)
+                    stderr = strip_audit_output(stderr, nonce)
                 combined = stdout + "\n" + stderr
 
                 errors = self._extract(combined, "error")
                 warnings = self._extract(combined, "warning")
+                infos = self._extract(combined, "info")
                 # Primary oracle: the compiler's own warning. Secondary guard:
                 # an unfilled sorry still present in real code. Either one is
                 # enough to refuse to call this proven.
@@ -175,6 +307,9 @@ class LeanClient:
                     warnings=warnings,
                     raw_stderr=stderr,
                     raw_stdout=stdout,
+                    infos=infos,
+                    facts=facts,
+                    elapsed=time.monotonic() - started,
                 )
 
             except FileNotFoundError:
@@ -218,16 +353,26 @@ class LeanClient:
             self.start_background_setup()
             return False, f"Workspace not initialized in {self.workspace_dir}. Starting background setup..."
 
-        # Smoke test: compile a trivial Mathlib import.
-        result = await self.compile("import Mathlib\nexample : 1 = 1 := rfl\n")
-        if result.success:
-            return True, "Workspace OK, Mathlib resolves."
+        swept = self.sweep_stale()
+        if swept:
+            logger.info("Removed %d stale temp file(s) from the workspace", swept)
 
-        self.start_background_setup()
-        return (
-            False,
-            f"Mathlib smoke test failed. Triggering automatic background repair: {result.error_message[:200]}",
-        )
+        # Smoke test: compile a trivial Mathlib import. A cold first compile can
+        # take minutes, so it gets a generous budget, and a timeout means
+        # "slow", never "broken": only an error that says Mathlib does not
+        # resolve may trigger the multi-GB automatic repair.
+        result = await self.compile("import Mathlib\nexample : 1 = 1 := rfl\n", timeout=max(self.timeout, 600))
+        if result.success:
+            return True, f"Workspace OK, Mathlib resolves ({result.elapsed:.0f}s)."
+        if result.timed_out:
+            return False, "Workspace present but the smoke compile timed out (cold cache?). Not repairing."
+        if _WORKSPACE_BROKEN_RE.search(result.error_message):
+            self.start_background_setup()
+            return (
+                False,
+                f"Mathlib does not resolve. Triggering automatic background repair: {result.error_message[:200]}",
+            )
+        return False, f"Mathlib smoke test failed (no automatic repair): {result.error_message[:300]}"
 
     def start_background_setup(self) -> None:
         if self.setup_in_progress:
@@ -363,6 +508,7 @@ class LeanClient:
                 str(self.lake_path),
                 *args,
                 cwd=str(self.workspace_dir),
+                stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
@@ -371,9 +517,12 @@ class LeanClient:
         try:
             out_b, err_b = await asyncio.wait_for(proc.communicate(), timeout=timeout)
         except TimeoutError:
-            proc.kill()
-            await proc.communicate()
-            return 124, "", f"lake {' '.join(args)} timed out after {timeout}s"
+            _kill_tree(proc.pid)
+            try:
+                await asyncio.wait_for(proc.communicate(), timeout=15)
+            except TimeoutError:
+                pass
+            return 124, "", f"lake {' '.join(args[:3])} timed out after {timeout}s"
         return (
             proc.returncode or 0,
             out_b.decode("utf-8", errors="replace"),
@@ -469,6 +618,7 @@ class LeanClient:
                         "leanexport",
                         target,
                         cwd=str(self.workspace_dir),
+                        stdin=asyncio.subprocess.DEVNULL,
                         stdout=f,
                         stderr=asyncio.subprocess.PIPE,
                     )
@@ -525,6 +675,7 @@ class LeanClient:
                     proc = await asyncio.create_subprocess_exec(
                         str(exe),
                         str(export_path),
+                        stdin=asyncio.subprocess.DEVNULL,
                         stdout=asyncio.subprocess.PIPE,
                         stderr=asyncio.subprocess.PIPE,
                     )

@@ -14,6 +14,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from leanforge_mcp.core.audit import ConstFact, compare, forbidden_additions
 from leanforge_mcp.core.lean_lexer import extract_signatures
 
 if TYPE_CHECKING:
@@ -33,7 +34,10 @@ RULES:
 2. You may introduce helper lemmas (using `lemma` or `have`) before `sorry`
 3. Use Mathlib tactics: simp, ring, linarith, omega, exact, apply, induction, cases, rw
 4. If stuck, try a completely different proof strategy
-5. Respond ONLY with a search-replace block in this exact format:
+5. Do NOT add axioms, instances, attributes (`@[...]`), notation, macros,
+   `set_option`, `#eval` or imports, and do not change existing definitions.
+   Such edits are rejected automatically and waste your turn.
+6. Respond ONLY with a search-replace block in this exact format:
 
 <<<REPLACE
 [exact text to replace, copied verbatim from the file]
@@ -52,6 +56,71 @@ REPLACE_PATTERN = re.compile(
     re.DOTALL,
 )
 STUCK_PATTERN = re.compile(r"<<<STUCK\n(.*?)\nSTUCK>>>", re.DOTALL)
+
+# --- Whole-proof mode -------------------------------------------------------
+# Dedicated prover models (Goedel-Prover-V2, DeepSeek-Prover, Kimina) are
+# trained to read a Lean file, reason in a long plan, and then write the
+# COMPLETE file. Asking them for search-replace blocks throws most of that
+# away. A tier with `mode = "whole"` uses this protocol instead; everything
+# after parsing (tamper guard, lexical guard, audit, compile) is identical.
+
+WHOLE_SYSTEM_PROMPT = "You are an expert in Lean 4 and Mathlib. Write complete, compilable Lean 4 code."
+
+# Goedel-Prover-V2's own prompt, from its model card.
+_WHOLE_TASK = """Complete the following Lean 4 code:
+
+```lean4
+{source}
+```
+
+Before producing the Lean 4 code to formally prove the given theorem, provide a detailed proof plan outlining the main proof steps and strategies.
+The plan should highlight key ideas, intermediate lemmas, and proof structures that will guide the construction of the final formal proof.
+Rules: do not change the theorem statement or existing definitions, do not add axioms, `#eval`, or `native_decide`. End your answer with the complete file in one ```lean4 code block."""
+
+_WHOLE_RETRY = """
+
+Your previous attempt:
+
+```lean4
+{prev}
+```
+
+was not accepted. Lean (or the acceptance check) reported:
+
+```
+{error}
+```
+
+Analyse what went wrong, then give a corrected complete file. If the approach cannot work, use a different one."""
+
+_CODE_BLOCK = re.compile(r"```(?:lean4|lean)[ \t]*\n(.*?)```", re.DOTALL)
+_IMPORT_LINE = re.compile(r"^[ \t]*import[ \t]+\S+[^\n]*\n?", re.MULTILINE)
+
+
+def whole_proof_prompt(original: str, prev: str | None, error: str) -> str:
+    msg = _WHOLE_TASK.format(source=original.strip())
+    if prev and error:
+        msg += _WHOLE_RETRY.format(prev=prev.strip(), error=error.strip()[:3000])
+    return msg
+
+
+def extract_whole_proof(response: str, original: str) -> str | None:
+    """The last lean code block of a whole-proof answer, with the original
+    file's imports (models like to add `import Aesop` and friends; Mathlib
+    already provides them and the lexical guard would reject new imports).
+    None when the answer has no usable block."""
+    text = re.sub(r"<think>.*?</think>", "", response, flags=re.DOTALL)
+    blocks = _CODE_BLOCK.findall(text) or _CODE_BLOCK.findall(response)
+    blocks = [b for b in blocks if re.search(r"(?<![\w.])(theorem|lemma|example)\b", b)]
+    if not blocks:
+        return None
+    body = _IMPORT_LINE.sub("", blocks[-1]).strip("\n")
+    imports = "".join(m.group(0).rstrip("\n") + "\n" for m in _IMPORT_LINE.finditer(original))
+    return (imports + "\n" if imports else "") + body + "\n"
+
+
+def _proof_part(source: str) -> str:
+    return _IMPORT_LINE.sub("", source).strip()
 
 # AttemptHook: optional async callback to persist each attempt (job_manager.record_attempt).
 # Signature: (agent_index, turn, lean_source, compiler_output, llm_model, success) -> None
@@ -81,6 +150,26 @@ class SubagentResult:
     final_source: str
     attempts: list[Attempt] = field(default_factory=list)
     failure_reason: str = ""
+    # Audit facts of the accepted file (core/audit.py); None without an oracle.
+    facts: dict[str, ConstFact] | None = None
+
+
+@dataclass(frozen=True)
+class Oracle:
+    """What every candidate of one job is judged against (core/audit.py).
+
+    original: the submitted file, the reference for the lexical guard.
+    baseline: Lean's own facts about the original file (kinds, hashes of
+        elaborated types and values), the reference for the semantic audit.
+    """
+
+    original: str
+    baseline: dict[str, ConstFact]
+
+
+# After this many LLM transport failures in a row a subagent gives up instead
+# of burning its whole turn budget on a model that is not answering.
+MAX_CONSECUTIVE_LLM_ERRORS = 3
 
 
 def extract_statement(source: str) -> str:
@@ -220,11 +309,17 @@ async def run_subagent(
     max_turns: int,
     on_attempt: AttemptHook | None = None,
     is_cancelled: CancelPoll | None = None,
+    oracle: Oracle | None = None,
 ) -> SubagentResult:
     """
     Single subagent: loop LLM propose → Lean compile until proven or budget exhausted.
     If on_attempt is provided, each completed turn is persisted via that callback.
+    With an oracle, every candidate passes the lexical guard before it is
+    compiled and the semantic audit after; an edit that fails either is
+    discarded and the file reverts to its previous state.
     """
+    from leanforge_mcp.core.llm_client import BudgetExceeded, NoUsableTier
+
     if lean.setup_in_progress:
         return SubagentResult(
             agent_index=agent_index,
@@ -248,6 +343,8 @@ async def run_subagent(
     # own turn loop (not persisted -- each subagent's run is independent):
     seen_edits: dict[str, str] = {}  # hash(old,new) -> error, for exact-repeat detection
     failed_strategies: list[tuple[str, str]] = []  # (tactic snippet, error class), deduped
+    llm_errors_in_a_row = 0
+    prev_whole: str | None = None  # last whole-proof candidate (whole mode only)
 
     logger.info("Subagent %d starting, max_turns=%d", agent_index, max_turns)
 
@@ -267,8 +364,11 @@ async def run_subagent(
             )
 
         model_used = llm.current_model
+        mode = getattr(llm, "current_mode", "edit")
         user_message = f"Current Lean 4 file:\n```lean\n{source}\n```"
-        if last_error:
+        if mode == "whole":
+            user_message = whole_proof_prompt(initial_source, prev_whole, last_error)
+        elif last_error:
             user_message += (
                 f"\n\nLean compiler error from last attempt:\n```\n{last_error}\n```"
                 "\n\nPlease fix the error and continue."
@@ -276,7 +376,7 @@ async def run_subagent(
         else:
             user_message += "\n\nPlease fill all `sorry` placeholders with valid proofs."
 
-        if failed_strategies:
+        if failed_strategies and mode != "whole":
             # Rolling memory across turns (docs/ASSESSMENT_2026-06-24.md
             # P2-4): each turn is otherwise a fresh LLM call with no memory
             # of what was already tried, so the model can loop on the same
@@ -289,68 +389,114 @@ async def run_subagent(
             )
 
         try:
-            response = await llm.complete(system=SYSTEM_PROMPT, user=user_message)
+            response = await llm.complete(
+                system=WHOLE_SYSTEM_PROMPT if mode == "whole" else SYSTEM_PROMPT, user=user_message
+            )
+            llm_errors_in_a_row = 0
+        except (BudgetExceeded, NoUsableTier) as exc:
+            # Not a proof failure and not retryable: stop this subagent now.
+            logger.info("Subagent %d stopping at turn %d: %s", agent_index, turn, exc)
+            if on_attempt:
+                await on_attempt(agent_index, turn, source, f"STOPPED: {exc}", model_used, False)
+            return SubagentResult(
+                agent_index=agent_index,
+                proven=False,
+                final_source=source,
+                attempts=attempts,
+                failure_reason=str(exc),
+            )
         except Exception as exc:
             logger.warning("Subagent %d LLM error at turn %d: %s", agent_index, turn, exc)
-            last_error = f"LLM error: {exc}"
+            llm_errors_in_a_row += 1
+            # last_error is left alone: a transport error is not compiler
+            # feedback and must not be shown to the model as if it were.
             if on_attempt:
                 await on_attempt(agent_index, turn, source, f"LLM_ERROR: {exc}", model_used, False)
+            if llm_errors_in_a_row >= MAX_CONSECUTIVE_LLM_ERRORS:
+                return SubagentResult(
+                    agent_index=agent_index,
+                    proven=False,
+                    final_source=source,
+                    attempts=attempts,
+                    failure_reason=f"LLM unavailable ({model_used}): {exc}",
+                )
             await llm.maybe_escalate(turn)
             continue
 
-        replace_match = REPLACE_PATTERN.search(response)
-        stuck_match = STUCK_PATTERN.search(response)
+        if mode == "whole":
+            candidate = extract_whole_proof(response, initial_source)
+            if candidate is None:
+                last_error = "No ```lean4 code block with the complete file was found in your answer."
+                if on_attempt:
+                    await on_attempt(agent_index, turn, source, "PARSE_ERROR", model_used, False)
+                await llm.maybe_escalate(turn)
+                continue
+            edit_key = hashlib.sha256(candidate.encode()).hexdigest()
+            if edit_key in seen_edits:
+                # Same file as an earlier failed attempt: nothing new to compile.
+                if on_attempt:
+                    await on_attempt(agent_index, turn, source, "REPEATED_EDIT_SKIPPED", model_used, False)
+                await llm.maybe_escalate(turn)
+                continue
+            old_text = "(whole file)"
+            new_text = _proof_part(candidate)
+            new_source = candidate
+            prev_whole = candidate
+        else:
+            replace_match = REPLACE_PATTERN.search(response)
+            stuck_match = STUCK_PATTERN.search(response)
 
-        if stuck_match:
-            note = stuck_match.group(1)[:200]
-            logger.info("Subagent %d stuck at turn %d: %s", agent_index, turn, note)
-            last_error = f"Previous strategy failed. Try a completely different approach.\nYour note: {note}"
-            att = Attempt(turn, source, "STUCK", model_used, False, "(stuck -- no edit)")
-            attempts.append(att)
-            if on_attempt:
-                await on_attempt(agent_index, turn, source, "STUCK", model_used, False)
-            await llm.maybe_escalate(turn)
-            continue
+        if mode != "whole":
+            if stuck_match:
+                note = stuck_match.group(1)[:200]
+                logger.info("Subagent %d stuck at turn %d: %s", agent_index, turn, note)
+                last_error = f"Previous strategy failed. Try a completely different approach.\nYour note: {note}"
+                att = Attempt(turn, source, "STUCK", model_used, False, "(stuck -- no edit)")
+                attempts.append(att)
+                if on_attempt:
+                    await on_attempt(agent_index, turn, source, "STUCK", model_used, False)
+                await llm.maybe_escalate(turn)
+                continue
 
-        if not replace_match:
-            logger.debug("Subagent %d no edit parsed at turn %d", agent_index, turn)
-            last_error = "Could not parse your response. Use the <<<REPLACE...REPLACE>>> format exactly."
-            if on_attempt:
-                await on_attempt(agent_index, turn, source, "PARSE_ERROR", model_used, False)
-            await llm.maybe_escalate(turn)
-            continue
+            if not replace_match:
+                logger.debug("Subagent %d no edit parsed at turn %d", agent_index, turn)
+                last_error = "Could not parse your response. Use the <<<REPLACE...REPLACE>>> format exactly."
+                if on_attempt:
+                    await on_attempt(agent_index, turn, source, "PARSE_ERROR", model_used, False)
+                await llm.maybe_escalate(turn)
+                continue
 
-        old_text = replace_match.group(1)
-        new_text = replace_match.group(2)
+            old_text = replace_match.group(1)
+            new_text = replace_match.group(2)
 
-        # Repeated-edit detection (P2-4): the model has no memory between
-        # turns and can resend the EXACT same edit it already tried. Skip
-        # re-compiling (saves a real Lean compile, ~30-60s) and push back
-        # immediately instead.
-        edit_key = hashlib.sha256(f"{old_text}\x00{new_text}".encode()).hexdigest()
-        if edit_key in seen_edits:
-            last_error = (
-                "You already tried this EXACT edit and it failed with:\n"
-                f"{seen_edits[edit_key][:300]}\n\n"
-                "This is a repeated attempt -- you must try a genuinely "
-                "different tactic or approach, not resend the same edit."
-            )
-            if on_attempt:
-                await on_attempt(agent_index, turn, source, "REPEATED_EDIT_SKIPPED", model_used, False)
-            await llm.maybe_escalate(turn)
-            continue
+            # Repeated-edit detection (P2-4): the model has no memory between
+            # turns and can resend the EXACT same edit it already tried. Skip
+            # re-compiling (saves a real Lean compile, ~30-60s) and push back
+            # immediately instead.
+            edit_key = hashlib.sha256(f"{old_text}\x00{new_text}".encode()).hexdigest()
+            if edit_key in seen_edits:
+                last_error = (
+                    "You already tried this EXACT edit and it failed with:\n"
+                    f"{seen_edits[edit_key][:300]}\n\n"
+                    "This is a repeated attempt -- you must try a genuinely "
+                    "different tactic or approach, not resend the same edit."
+                )
+                if on_attempt:
+                    await on_attempt(agent_index, turn, source, "REPEATED_EDIT_SKIPPED", model_used, False)
+                await llm.maybe_escalate(turn)
+                continue
 
-        new_source = _apply_edit(source, old_text, new_text)
-        if new_source is None:
-            last_error = (
-                "The text you tried to replace was not found (or appeared more than once). "
-                "Copy the text to replace verbatim from the file."
-            )
-            seen_edits[edit_key] = last_error
-            if on_attempt:
-                await on_attempt(agent_index, turn, source, "EDIT_NOT_FOUND", model_used, False)
-            await llm.maybe_escalate(turn)
-            continue
+            new_source = _apply_edit(source, old_text, new_text)
+            if new_source is None:
+                last_error = (
+                    "The text you tried to replace was not found (or appeared more than once). "
+                    "Copy the text to replace verbatim from the file."
+                )
+                seen_edits[edit_key] = last_error
+                if on_attempt:
+                    await on_attempt(agent_index, turn, source, "EDIT_NOT_FOUND", model_used, False)
+                await llm.maybe_escalate(turn)
+                continue
 
         # Tamper guard: name-keyed check (permits new helper lemmas/theorems
         # under new names, rejects any change to an original declaration's
@@ -375,9 +521,47 @@ async def run_subagent(
                 await on_attempt(agent_index, turn, source, f"TAMPER_REJECTED: {violation}", model_used, False)
             continue
 
-        source = new_source
+        # Lexical guard: constructs that run code at compile time or change
+        # what existing names mean never reach the compiler.
+        if oracle is not None:
+            blocked = forbidden_additions(oracle.original, new_source)
+            if blocked:
+                last_error = (
+                    f"Your edit adds constructs that are not allowed in a proof: {', '.join(blocked)}. "
+                    "Use only tactics, terms and new helper lemmas. The edit was discarded; the file is unchanged."
+                )
+                seen_edits[edit_key] = last_error
+                if on_attempt:
+                    await on_attempt(
+                        agent_index, turn, source, f"GUARD_REJECTED: {', '.join(blocked)}", model_used, False
+                    )
+                continue
 
-        result = await lean.compile(source)
+        if oracle is not None:
+            result = await lean.compile(new_source, audit=True)
+            # Finished proofs get the full audit; work in progress is only
+            # checked for meaning drift (see audit.compare).
+            violations = compare(oracle.baseline, result.facts, final=result.proven)
+        else:
+            result = await lean.compile(new_source)
+            violations = []
+
+        if violations:
+            verdict = "AUDIT_REJECTED: " + " ".join(violations)
+            logger.warning("Subagent %d turn %d: %s", agent_index, turn, verdict)
+            last_error = (
+                "The acceptance audit rejected your edit: "
+                + " ".join(violations)
+                + " The edit was discarded; the file is unchanged. Prove the original statement as written."
+            )
+            seen_edits[edit_key] = last_error
+            attempts.append(Attempt(turn, new_source, verdict, model_used, False, "(discarded by audit)"))
+            if on_attempt:
+                await on_attempt(agent_index, turn, new_source, verdict, model_used, False)
+            await llm.maybe_escalate(turn)
+            continue
+
+        source = new_source
         compiler_output = result.error_message or "(no errors)"
 
         att = Attempt(
@@ -399,6 +583,7 @@ async def run_subagent(
                 proven=True,
                 final_source=source,
                 attempts=attempts,
+                facts=getattr(result, "facts", None),
             )
 
         last_error = result.error_message
@@ -428,6 +613,8 @@ async def run_parallel_agents(
     max_turns: int,
     on_attempt: AttemptHook | None = None,
     is_cancelled: CancelPoll | None = None,
+    oracle: Oracle | None = None,
+    failures: list[str] | None = None,
 ) -> SubagentResult | None:
     """
     Run N subagents concurrently. Return first proven result, or None if all fail.
@@ -441,7 +628,7 @@ async def run_parallel_agents(
     by checking the same flag after this returns.
     """
     tasks = [
-        asyncio.create_task(run_subagent(i, source, llm_factory(), lean, max_turns, on_attempt, is_cancelled))
+        asyncio.create_task(run_subagent(i, source, llm_factory(), lean, max_turns, on_attempt, is_cancelled, oracle))
         for i in range(n_agents)
     ]
 
@@ -456,6 +643,8 @@ async def run_parallel_agents(
                         t.cancel()
                     await asyncio.gather(*pending, return_exceptions=True)
                     return result
+                if failures is not None and result.failure_reason:
+                    failures.append(f"agent {result.agent_index}: {result.failure_reason}")
     except asyncio.CancelledError:
         for t in pending:
             t.cancel()
