@@ -10,15 +10,15 @@ gives you the current state of the Lean world so you can answer version
 questions, suggest tactics, explain concepts, and guide proof attempts without
 guessing or hallucinating.
 
-## Current versions (2026-07)
+## Versions (checked 2026-11-16 against the Lean release notes and this server's workspace)
 
 | Component | Version | Notes |
 |-----------|---------|-------|
-| Lean 4 language | 4.18.0 | Stable release, June 2026 |
-| Lean 4 nightly | 4.19.0-rc1 | Nightly as of 2026-07-01 |
-| elan (version manager) | 4.1.2 | `winget install leanprover.elan` |
-| Mathlib4 | v4.18.0 | Monorepo: 800k+ theorems, 300+ contributors |
-| Lake (build system) | 5.0.0 | Bundled with Lean 4.18 |
+| Lean 4 (this server's workspace) | 4.35.0 | Released 2026-10-12. Ask `validate_lean` with `#eval Lean.versionString` if in doubt |
+| Lean 4 next | 4.36.0-rc | Release candidate as of mid November 2026; not used here |
+| elan (version manager) | n/a | `winget install leanprover.elan`; picks the toolchain from `lean-toolchain` |
+| Mathlib4 | tag v4.35.0 | Lemma names change between releases: search (`get_mathlib_search`) instead of recalling a name from memory |
+| Lake (build system) | bundled | Ships with the toolchain. Since 4.35: `lake check`, `lake comparator` |
 
 ## Key syntax patterns
 
@@ -33,7 +33,7 @@ theorem add_comm (a b : Nat) : a + b = b + a := by
 
 ### Calc block (readable multi-step)
 ```lean
-theorem example (a b : Nat) : (a + b) * 2 = a * 2 + b * 2 := by
+theorem add_mul_two (a b : Nat) : (a + b) * 2 = a * 2 + b * 2 := by
   calc
     (a + b) * 2 = (a + b) + (a + b) := by ring
     _ = a + b + a + b := by ring
@@ -54,7 +54,7 @@ theorem example (a b : Nat) : (a + b) * 2 = a * 2 + b * 2 := by
 | Cases on `Option` / `List` | `cases x` |
 | Apply a lemma | `apply` / `exact` / `have h := ...` |
 | Inline simplification | `simp [h1, h2]` |
-| Arithmetic with `Nat` | `omega` (complete decision procedure) |
+| Linear arithmetic over `Nat` / `Int` | `omega` (decides linear goals only, no multiplication of variables) |
 | Ring arithmetic | `ring` (works for `Nat`, `Int`, `ℚ`, `ℝ`) |
 | Field arithmetic | `field_simp` (for `ℚ`, `ℝ`, `ℂ`) |
 | Linarith | `linarith` (linear arithmetic over `ℤ`, `ℚ`, `ℝ`) |
@@ -86,8 +86,8 @@ Common lemma name patterns:
 
 When using this server:
 1. Submit a theorem with `submit_theorem("∀ n : Nat, 2 * n = n + n")`
-2. The server wraps it in `theorem thm : <statement> := by sorry`
-3. The LLM+Lean loop fills the `sorry`
+2. The server wraps it in `theorem user_theorem : <statement> := by sorry`
+3. Lean's own `try?` is asked first (no model call); if that fails the LLM+Lean loop fills the `sorry`. Every candidate is audited: no new axioms, instances, attributes, `#eval`, and no changes to existing definitions
 4. Poll with `get_proof_status(job_id)` for results
 
 ## Common errors and fixes
@@ -105,7 +105,7 @@ When using this server:
 
 ```lean
 set_option pp.all true          -- show all implicit arguments
-set_option trace.simplify.rewrite true  -- trace simp rewrites
+set_option trace.Meta.Tactic.simp.rewrite true  -- trace simp rewrites
 #check term                     -- infer type
 #check (term : Type)            -- check type explicitly
 #print theorem_name             -- show theorem statement
