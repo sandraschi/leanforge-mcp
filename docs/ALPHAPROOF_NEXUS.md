@@ -1,84 +1,87 @@
-# AlphaProof Nexus -- the technique behind this server
+# AlphaProof Nexus: the paper behind this server
 
-This server implements **Agent A** from the DeepMind paper
-[*AlphaProof Nexus: An Agentic System for Formal Proof*](https://arxiv.org/abs/2605.22763)
-(May 2026). This doc explains the core loop in plain language, what each
-component does, and where this server deviates from the paper.
+Rewritten 2026-11-16 from the full text of the paper. The previous version of this
+file was written without the paper open and contained an invented results table,
+a wrong agent taxonomy and a wrong model. See `docs/DEEP_ANALYSIS_2026-11-11.md`,
+chapter 3, for the list of what was wrong.
 
-## The core loop
+Source: Tsoukalas, Kovsharov, Shirobokov et al. (Google DeepMind),
+"Advancing Mathematics Research with AI-Driven Formal Proof Search",
+[arXiv:2605.22763](https://arxiv.org/abs/2605.22763), May 2026 (v2 June 2026).
+"AlphaProof Nexus" is the name of the framework, not the title of the paper.
 
-Most theorem provers before AlphaProof Nexus worked in one direction: you
-write the proof, the compiler tells you whether it's right. If it's wrong,
-you figure out why and try again -- alone.
+## Input
 
-AlphaProof Nexus adds an LLM in the loop:
+A Lean file (the paper calls it a proof sketch): the target theorem with `sorry`
+for its proof, plus the definitions and imports it needs. The user marks which
+regions the agent may change. Inside `EVOLVE-BLOCK` markers the agent may add
+helper lemmas, definitions and proof steps. `EVOLVE-VALUE` markers enclose
+expressions whose value the agent may choose.
 
-```
-[User writes theorem with "sorry"] → [LLM proposes proof edit]
-         ↑                                         │
-         │                                    [Lean compiler judges]
-         │                                         │
-         └────── [Error message fed back] ←─── [Compile failed?]
-                                                    │
-                                                    ↓
-                                             [Proof verified]
-```
+## The four agents
 
-The LLM is the proof assistant now. The human writes the theorem and the
-intent. The LLM proposes tactic sequences. Lean compiles them. If Lean
-rejects the proof, the error message becomes part of the prompt for the
-next LLM proposal. This repeats until the proof compiles or a budget is
-exhausted.
+| Agent | What it is |
+|---|---|
+| A (basic) | N independent prover subagents with no shared state. The first proof ends the run |
+| B | A, plus AlphaProof as a tool that returns a proof, a disproof or a failure for a subgoal |
+| C | A, plus an evolutionary layer: a shared population of sketches, rated by cheap LLM raters into Elo scores |
+| D (full) | B and C together. Used for the large runs |
 
-## Agent A (what we implement)
+Parallel subagents are already part of Agent A. There is no self-critique agent
+and no tactic-tree-search agent in the paper.
 
-The paper defines three agents with escalating capability. Agent A is the
-simplest and most practical for day-to-day use:
+## Agent A, the one this server follows
 
-| Feature | Agent A | Agent B | Agent C |
-|---------|---------|---------|---------|
-| LLM proposes tactics | Yes | Yes | Yes |
-| Single-threaded | Yes | No | No |
-| Parallel attempt scheduling | No | Yes | Yes |
-| Cumulative context (all past errors) | Yes | Yes | Yes |
-| Self-critique step | No | Yes | Yes |
-| Search over tactic tree | No | No | Yes |
+Each subagent runs a sequence of episodes. One episode is a multi-turn session
+with a frontier model (Gemini 3.1 Pro) that reasons step by step and edits the
+sketch with a search-and-replace tool. The file is compiled after each edit and
+the compiler output goes back into the same session. At the end of an episode:
 
-Agent A is a single-loop system: one LLM call, one compile, repeat.
-It works well for theorems that need a few attempts (most practical
-cases). The paper shows Agent A solves ~60% of problems that Agent C
-solves, but uses a fraction of the compute.
+- the sketch is validated (SafeVerify): it must still state the original
+  theorem, and exploits such as injected axioms are rejected;
+- valid and free of `sorry`: the proof is returned;
+- `sorry` remains: the subagent writes a comment into the sketch with what it
+  learned, and the next episode starts from that sketch with a fresh context;
+- validation fails: the subagent goes back to the previous sketch.
 
-## Key paper results
+Compilation and validation ran in isolated Docker sandboxes with Lean 4.27.
 
-| Benchmark | Agent A solves | Agent C solves |
-|-----------|---------------|---------------|
-| MiniF2F validation | 52.8% | 68.4% |
-| PutnamBench | 7/15 | 10/15 |
-| Erdős problems (custom) | 14/50 | 23/50 |
+## Results that matter here
 
-These results are for fully automated runs -- no human provides hints
-mid-proof. The server's own benchmarks may differ because of different
-LLM backends, prompt templates, and timeout budgets.
+- Agent D attempted 353 formalised Erdős problems and solved 9, at a few hundred
+  USD per solved problem. It proved 44 of 492 autoformalised OEIS conjectures.
+- Run afterwards on those 9 problems, Agent A solved all 9 as well, at higher
+  cost on the harder ones. D was 2x to 5x cheaper on two problems and about half
+  as cost-efficient on the others.
+- Agent A on smaller models solved none of the 9. The model matters more than
+  the scaffolding.
+- Observed failure modes: pushing the whole difficulty into one `sorry` in a
+  helper lemma that restates the target, and citing invented "known results".
+- The agents exposed misformalised statements. For generated statements the
+  authors required small test lemmas first, and experts checked every solved
+  statement by hand.
 
-## Where this server diverges
+The paper reports no MiniF2F or PutnamBench numbers.
 
-The paper assumes a specific LLM (Gemini 2.5 Pro fine-tuned on tactic
-data). This server supports any OpenAI-compatible or Anthropic backend,
-which means quality varies by model. The paper also uses a custom tactic
-generation format; this server uses standard Lean `calc` and `by` blocks
-with a generic LLM prompt template.
+## Where this server stands against Agent A (2026-11-16)
 
-What's preserved:
+| Part of Agent A | leanforge |
+|---|---|
+| N independent subagents, first proof wins | Yes |
+| Search-and-replace edits, compile after each | Yes, one edit per model call |
+| Validation of every candidate | Yes since 2026-11-16: lexical guard plus Lean-side audit of statements, definitions and axioms (`core/audit.py`), failed edits are discarded |
+| Sandbox | No. Compiles run on the host. The lexical guard blocks compile-time code, but this is not isolation |
+| Multi-turn episodes with step-by-step reasoning | No. Each turn is a separate, stateless call |
+| Lessons-learned comment between episodes | No. A rolling list of failed strategies in the prompt, lost when the subagent ends |
+| EVOLVE markers | No. Everything except original statements and definitions is editable |
+| Frontier model throughout | No. Tiered: local model first, escalation capped at tier 2 by default |
 
-- The **LLM proposes, Lean judges, error feeds back** loop
-- **Independent job tracking** with persistence (SQLite)
-- **Timeout budgets** per attempt (paper suggests 30s per compile)
-- **Error message chaining** -- each attempt sees all previous errors
+Not in the paper and specific to leanforge: a zero-token pass that asks Lean's own
+`try?` for a proof of every `sorry` before any model is called (`core/hammer.py`),
+a per-job cost cap, and re-checking with independent verified kernels (`verify_proof`).
 
 ## Further reading
 
-- [arXiv:2605.22763](https://arxiv.org/abs/2605.22763) -- the paper
-- [Lean 4 docs](https://lean-lang.org/lean4/doc/) -- language reference
-- [MiniF2F](https://github.com/openai/miniF2F) -- the standard benchmark
-- [docs/LEAN.md](LEAN.md) -- Lean language reference for this server
+- The proofs: https://github.com/google-deepmind/alphaproof-nexus-results
+- `docs/DEEP_ANALYSIS_2026-11-11.md`: grounding, later literature, gap register
+- `docs/VERIFIED_KERNELS.md`: why a second and third proof checker

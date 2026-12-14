@@ -118,3 +118,28 @@ uv run pytest tests\ -v
 - Block the FastMCP event loop -- all Lean/LLM calls must be async
 - Assume Lean is on PATH -- always use the configured absolute path
 - Write to `workspace\` from tool handlers -- go through job_manager
+
+## Repo hygiene (fleet rules, added 2026-11-16)
+
+- **Line endings: LF only.** `.gitattributes` enforces `eol=lf`; do not write CRLF into any tracked file except `.ps1` / `.bat`. If a tool writes CRLF, normalise before committing.
+- **No em dash (U+2014) anywhere**, in any file type. Use a plain hyphen or restructure the sentence.
+- **Single trunk.** Work on `main`. No long-lived agent branches, no leftover WIP branches. If a branch is unavoidable, merge or delete it in the same session.
+- **Checkpoint before batch edits**, commit in small batches, and add an entry to `mcp-central-docs/operations/session-log/` when done.
+
+## Acceptance oracle (added 2026-11-16) - read before touching the proof loop
+
+"Compiles without `sorry`" is not the acceptance criterion. A candidate is a proof only if all of these hold:
+
+1. `audit.forbidden_additions(original, candidate)` is empty (lexical guard, before compiling).
+2. It compiles without errors and without `sorry`.
+3. `audit.compare(baseline, facts, final=True)` is empty (Lean-side audit of statements, definitions, axioms).
+
+Rules for anyone changing `core/agent.py`, `core/runner.py`, `core/audit.py`, `core/hammer.py`:
+
+- Never add a path that marks a job `complete` without step 3. That includes hammer results and any future "fast path".
+- A rejected edit is discarded; the loop continues from the previous file. Do not keep building on a file the audit rejected.
+- The audit block and `-D` options are appended by leanforge. Nothing the model writes may be able to influence them (the per-compile nonce exists for that reason).
+- When you add an exploit you found, add it to `tests/test_oracle.py` (stub) and `tests/test_oracle_live.py` (real compiler) first, then fix it.
+- `agent.audit = false` exists for debugging only. Jobs run that way record `"audit": "disabled"` and must not be reported as verified.
+- Compile timings: about 30 s per compile warm, 2 to 3 minutes cold (the "default 30s" above is stale; `compile_timeout` is 300).
+- Live checks: `$env:LEANFORGE_LIVE = "1"; uv run pytest tests/test_oracle_live.py -q` (about 10 minutes).
