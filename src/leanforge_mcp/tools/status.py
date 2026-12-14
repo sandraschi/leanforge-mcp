@@ -27,7 +27,11 @@ async def get_proof_status(
 
     ## Return Format
     `{"success": True, "job_id": str, "status": str, "description": str,
-    "created_at": str, "updated_at": str, ...}`. When `status` is "complete",
+    "created_at": str, "updated_at": str, "stats": {...}, ...}`. `stats`
+    holds measured facts once the job ends: `wall_s`, `llm_calls`, token
+    counts, `cost_usd`, `solved_by` ("hammer" or "agent"), `audit`
+    ("passed" means statement, definitions and axioms were checked) and
+    `axioms` per theorem. When `status` is "complete",
     includes `"proof"` (the verified Lean file). Otherwise includes
     `"latest_turn"`, `"latest_compiler_output"`, `"latest_model"`.
     `{"success": False, "message": str}` when the job id is unknown.
@@ -48,6 +52,9 @@ async def get_proof_status(
         "description": job.description,
         "created_at": job.created_at,
         "updated_at": job.updated_at,
+        # Measured run facts: wall time, tokens, cost, hammer result, audit
+        # verdict, axioms the proof depends on. Empty until the job ends.
+        "stats": job.stats_dict,
     }
     if job.status == "complete":
         out["proof"] = job.proof

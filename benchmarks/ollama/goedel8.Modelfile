@@ -1,0 +1,18 @@
+# Goedel-Prover-V2-8B for leanforge (tier 1, mode = "whole").
+#   ollama create goedel8 -f benchmarks/ollama/goedel8.Modelfile
+#
+# The GGUF ships a Qwen3 template with "thinking" enabled. Through Ollama's
+# OpenAI-compatible endpoint that splits the answer into a `reasoning` field
+# and, observed 2026-11-21, can return degenerate text. Goedel-Prover-V2 does
+# not need the thinking markup: its plan-then-code answer is plain text. This
+# plain ChatML template returns it unmodified in `content`.
+FROM hf.co/mradermacher/Goedel-Prover-V2-8B-GGUF:Q8_0
+TEMPLATE """{{- range .Messages }}<|im_start|>{{ .Role }}
+{{ .Content }}<|im_end|>
+{{ end }}<|im_start|>assistant
+"""
+PARAMETER stop "<|im_start|>"
+PARAMETER stop "<|im_end|>"
+PARAMETER num_ctx 16384
+PARAMETER temperature 0.6
+PARAMETER top_p 0.95
