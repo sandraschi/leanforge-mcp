@@ -123,7 +123,7 @@ See [INSTALL.md](INSTALL.md) for the Lean + Mathlib workspace setup (~4GB, one-t
 | Web backend (FastAPI) | `http://127.0.0.1:10867` |
 | Web frontend (Vite) | `http://127.0.0.1:10868` |
 | Config file | `config.toml` (copy from `config.example.toml`; gitignored) |
-| Environment | `DEEPSEEK_API_KEY` (tier 2), `ANTHROPIC_API_KEY` (tier 3) — see `.env.example`; keys stay in server env, never in the browser |
+| API keys | `DEEPSEEK_API_KEY` (tier 2), `ANTHROPIC_API_KEY` (tier 3) as env vars, or a key file per tier (`api_key_file`, e.g. `~/.secrets/deepseek`); see [docs/CONFIGURATION.md](docs/CONFIGURATION.md#api-keys). Keys stay on the server, never in the browser |
 
 ---
 
@@ -155,6 +155,7 @@ See [INSTALL.md](INSTALL.md) for the Lean + Mathlib workspace setup (~4GB, one-t
 | **A** | Core loop: LLM proposes, Lean judges, error feeds back | Done |
 | **B** | Correctness hardening, edge case handling, timeout tuning | **Done (2026-07-09)** -- tamper guard closed against default-arg truncation and a decoy-duplicate attack, cross-process job ownership/cancellation fixed, stateless-prompting mitigations added. 56/56 tests passing on real hardware. See [docs/ASSESSMENT_2026-06-24.md](docs/ASSESSMENT_2026-06-24.md) |
 | **C** | **Performance and safety**: acceptance audit, LLM timeout/retry, token/cost accounting with a per-job cap, zero-token hammer pass, Lean 4.35 workspace | Done 2026-11-16 except compile speed (about 30 s per turn warm, 2 to 3 min cold): header snapshot or REPL pool still open -- see [docs/DEEP_ANALYSIS_2026-11-11.md](docs/DEEP_ANALYSIS_2026-11-11.md) |
+| **C2** | **Local prover models**: whole-proof mode for dedicated provers (Goedel-Prover-V2), a plain ChatML Ollama Modelfile, API keys from key files, `deepseek-flash` (V4.1-Flash-1214) as tier 2 | Done 2026-12-16. First measured run: 7 of 11 ladder theorems proved, including IMO 1959 P1 and IMO 1964 P1(b), by a local 8B prover at no cost -- see [docs/BENCHMARK_RESULTS.md](docs/BENCHMARK_RESULTS.md) |
 | **D** | **Parallel subagents** -- N independent loops, first to finish wins. This is part of the paper's Agent A, not a later agent | Done (since Phase A) |
 | **E** | **Episodes** -- the paper's actual loop: multi-turn sessions with step-by-step reasoning, several edits per session, and a lessons-learned comment written into the file between sessions | Planned (next) |
 | **F** | **Webapp proof explorer** -- interactive tree view of attempted proof paths, live tactic streaming | Planned |

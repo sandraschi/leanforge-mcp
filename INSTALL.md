@@ -34,7 +34,8 @@ Copy-Item config.example.toml config.toml
 Open `config.toml` and verify:
 - `[lean] lake_path` points to your `lake.exe` (default: `C:\Users\<you>\.elan\bin\lake.exe`)
 - `[lean] workspace_dir` points to the workspace you'll create in the next step
-- `[llm.tier2]` and `[llm.tier3]` `api_key_env` values match your env vars
+- `[llm.tier2]` and `[llm.tier3]` `api_key_env` values match your env vars, or
+  `api_key_file` points at a file holding the key (see `docs/CONFIGURATION.md`)
 
 ### 3. Set up the Lean + Mathlib workspace (one-time, ~4GB)
 

@@ -1,4 +1,4 @@
-# leanforge-mcp — Full LLM Context
+# leanforge-mcp - Full LLM Context
 
 MCP server for AI-driven formal proof search in Lean 4.
 Based on AlphaProof Nexus (arXiv:2605.22763, DeepMind May 2026).
@@ -140,7 +140,7 @@ If status=failed:
   list_attempts("abc-123", last_n=5) to inspect what was tried.
   Resubmit with tier=2 or with hints from get_mathlib_search.
 
-## Training wheels — problems in difficulty order
+## Training wheels - problems in difficulty order
 
 Tier 0 (sanity): trivial arithmetic
   validate_lean("import Mathlib\nexample : 1 + 1 = 2 := by norm_num\n")
@@ -210,9 +210,13 @@ max_turns = 100
 escalate_to_tier2_after = 20
 escalate_to_tier3_after = 60
 
-[llm.tier1] provider=ollama model=deepseek-prover-v2:7b
-[llm.tier2] provider=openai_compat model=deepseek/deepseek-v4-flash
-[llm.tier3] provider=anthropic model=claude-fable-5
+[llm.tier1] provider=ollama model=qwen3.8:27b mode=edit
+            (recommended: model=goedel8 mode=whole, Goedel-Prover-V2-8B)
+[llm.tier2] provider=openai_compat model=deepseek-flash base_url=https://api.deepseek.com
+[llm.tier3] provider=anthropic model=claude-fable-5-2
+Each tier: api_key_env and/or api_key_file, price_in/price_out (USD per 1M
+tokens), timeout, retries, mode ("edit" or "whole").
+[agent] max_tier=2 max_cost_usd=1.0 hammer=true audit=true
 
 [database] path = path to SQLite db file
 [server] transport = stdio

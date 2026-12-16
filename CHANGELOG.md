@@ -8,6 +8,76 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+The proof loop becomes sound, cost-capped and measured. First recorded proofs:
+7 of 11 ladder theorems (including IMO 1959 P1 and IMO 1964 P1(b)) by a local
+8B prover model at no cost, every one passing the acceptance audit.
+
+### Added
+
+- **Acceptance audit** (`core/audit.py`). A lexical guard rejects, before
+  compiling, candidates that add axioms, `opaque`, instances, attributes,
+  notation, macros, `#eval`/`run_cmd`, `native_decide`, `implemented_by`,
+  imports or `set_option` beyond the original file. A trusted audit block
+  then asks Lean for every constant's kind, a hash of its elaborated type and
+  value, and its axioms, tagged with a per-compile nonce. Changed statements,
+  edited definitions, shadowing names, new axioms and leftover `sorry` are
+  rejected. Closes all four exploits measured on 2026-11-02.
+- **Hammer pass** (`core/hammer.py`): one compile with `autoTry.onSorry`
+  (Lean 4.33+) collects `try?` suggestions for every `sorry` and applies them
+  before any LLM call.
+- **Cost control**: per-tier prices, token accounting per call and per model,
+  a per-job hard cap (`agent.max_cost_usd`, default $1) shared by all
+  subagents, and `agent.max_tier` (default 2) so tier 3 is never reached by
+  automatic escalation. Unusable tiers (no key) are skipped.
+- **LLM client robustness**: per-call timeout, retries with backoff (none for
+  auth or bad-request errors), client reuse, a subagent stops after three
+  transport failures in a row, and answers placed in a separate `reasoning`
+  field by thinking models are read too.
+- **Whole-proof mode** (`mode = "whole"` per tier): prover models such as
+  Goedel-Prover-V2 get their native prompt (proof plan, then the complete
+  file) and a correction round with the previous attempt and Lean's errors.
+  The same tamper guard, lexical guard and audit apply.
+- **API keys from files** (`api_key_file` per tier, `~` expanded), used when
+  the environment variable is unset; shares one key file with other tools.
+- **Job stats** (`jobs.stats`): wall time, tokens, cost, hammer result, audit
+  verdict and axioms per job, returned by `get_proof_status`.
+- **Benchmark ladder**: 11 hand-checked statements with plain-language
+  explanations (`benchmarks/ladder/ladder.json`), `scripts/run_ladder.py`
+  (same code path as `submit_theorem`), `scripts/proof_gallery.py` (HTML page
+  for non-mathematicians), and `benchmarks/ollama/goedel8.Modelfile`.
+
+### Changed
+
+- Lean workspace moved to Lean and Mathlib 4.35 (`workspace/lf435`): kernel
+  soundness fixes from 4.34, `lake check`/comparator, and `verify_proof` now
+  supported.
+- Lean is invoked directly with the Lake environment resolved once, instead
+  of `lake env lean` per compile (about 9 s saved per turn on Goliath).
+- Startup no longer repairs the workspace on a compile timeout (a slow cold
+  cache is not a broken workspace), timeouts kill the whole process tree,
+  temp files live in `<workspace>/.lf_tmp/` and stale ones are swept.
+- Tier 2 defaults to `deepseek-flash` at `https://api.deepseek.com` (the
+  `deepseek/...` prefix is OpenRouter's convention); tier 3 to
+  `claude-fable-5-2`.
+- Docs rewritten against the AlphaProof Nexus paper (`docs/ALPHAPROOF_NEXUS.md`),
+  configuration reference brought up to date, first benchmark rows recorded.
+
+### Fixed
+
+- Type check (pyright) clean again; CI had been red since 2026-12-14.
+- Text damage from earlier PowerShell escaping (mojibake) repaired; backup
+  files no longer tracked.
+
+### Known issues
+
+- The hammer accepts `try?` suggestions that cite the theorem being proved
+  (`exact _root_.<name> ...`) as partial progress and hands that file to the
+  agents as their starting point. Never accepted as a proof, but it misleads
+  the agents.
+- Prover models trained on older Mathlib write `∑ x in s, f x`, which current
+  Mathlib rejects; `sum_odd` failed on this alone.
+- Each turn still pays a full `import Mathlib` (25 to 45 s warm).
+
 ## [0.1.1] -- 2026-10-19
 
 Fleet SOTA pass over four assfix sessions (audit 12/100 -> 96/100
