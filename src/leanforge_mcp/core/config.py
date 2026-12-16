@@ -45,6 +45,10 @@ class LLMTierConfig:
     model: str = "qwen3.8:27b"
     base_url: str = "http://localhost:11434/v1"
     api_key_env: str = ""
+    # Optional file holding the key (first line, whitespace trimmed), e.g.
+    # "~/.secrets/deepseek". Used when the environment variable is unset, so
+    # a key can be shared with other tools without copying it into the env.
+    api_key_file: str = ""
     max_tokens: int = 4096
     temperature: float = 0.7
     # USD per 1M tokens, for the job cost meter. 0 for local models.

@@ -79,6 +79,9 @@ base_url = "https://api.deepseek.com"
 price_in = 0.15
 price_out = 0.60
 api_key_env = "DEEPSEEK_API_KEY"
+# Optional: read the key from a file when the env variable is unset
+# (first line, `~` expanded). Lets several tools share one key file.
+# api_key_file = "~/.secrets/deepseek"
 max_tokens = 4096
 temperature = 0.7
 

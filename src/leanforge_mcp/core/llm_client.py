@@ -11,6 +11,7 @@ import asyncio
 import logging
 import os
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import anthropic
 from anthropic.types import TextBlock
@@ -22,6 +23,34 @@ logger = logging.getLogger(__name__)
 
 # HTTP statuses where retrying cannot help (bad request, auth, unknown model).
 _NO_RETRY_STATUS = {400, 401, 403, 404, 422}
+
+
+def resolve_api_key(cfg: LLMTierConfig) -> str:
+    """The tier's API key: the environment variable if set, else the first
+    line of `api_key_file` (with `~` expanded). Empty string if neither.
+    The key itself is never logged."""
+    if cfg.api_key_env:
+        value = os.environ.get(cfg.api_key_env, "").strip()
+        if value:
+            return value
+    key_file = getattr(cfg, "api_key_file", "")
+    if key_file:
+        try:
+            text = Path(key_file).expanduser().read_text(encoding="utf-8")
+        except OSError:
+            return ""
+        lines = text.strip().splitlines()
+        return lines[0].strip() if lines else ""
+    return ""
+
+
+def _key_sources(cfg: LLMTierConfig) -> str:
+    parts = []
+    if cfg.api_key_env:
+        parts.append(f"environment variable {cfg.api_key_env}")
+    if getattr(cfg, "api_key_file", ""):
+        parts.append(f"key file {cfg.api_key_file}")
+    return " or ".join(parts) or "no api_key_env or api_key_file configured"
 
 
 class BudgetExceeded(RuntimeError):
@@ -111,10 +140,10 @@ class LLMClient:
         cfg = self._cfg(tier)
         if cfg.provider == "ollama":
             return ""
-        if not cfg.api_key_env:
-            return "" if cfg.provider == "openai_compat" else "no api_key_env configured"
-        if not os.environ.get(cfg.api_key_env, ""):
-            return f"environment variable {cfg.api_key_env} is not set"
+        if not cfg.api_key_env and not getattr(cfg, "api_key_file", ""):
+            return "" if cfg.provider == "openai_compat" else "no api_key_env or api_key_file configured"
+        if not resolve_api_key(cfg):
+            return f"no API key found ({_key_sources(cfg)})"
         return ""
 
     def tier_available(self, tier: int) -> bool:
@@ -199,19 +228,19 @@ class LLMClient:
         key = ("openai", cfg.base_url, cfg.api_key_env)
         if key not in self._clients:
             api_key = "ollama"
-            if cfg.api_key_env:
-                api_key = os.environ.get(cfg.api_key_env, "")
+            if cfg.api_key_env or getattr(cfg, "api_key_file", ""):
+                api_key = resolve_api_key(cfg)
                 if not api_key:
-                    raise ValueError(f"API key environment variable {cfg.api_key_env!r} is not set.")
+                    raise ValueError(f"No API key found ({_key_sources(cfg)}).")
             self._clients[key] = AsyncOpenAI(api_key=api_key, base_url=cfg.base_url, max_retries=0)
         return self._clients[key]
 
     def _anthropic_client(self, cfg: LLMTierConfig) -> anthropic.AsyncAnthropic:
         key = ("anthropic", cfg.api_key_env)
         if key not in self._clients:
-            api_key = os.environ.get(cfg.api_key_env, "")
+            api_key = resolve_api_key(cfg)
             if not api_key:
-                raise ValueError(f"Anthropic API key not set. Set environment variable: {cfg.api_key_env}")
+                raise ValueError(f"Anthropic API key not found ({_key_sources(cfg)}).")
             self._clients[key] = anthropic.AsyncAnthropic(api_key=api_key, max_retries=0)
         return self._clients[key]
 
