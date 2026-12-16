@@ -88,7 +88,8 @@ def parse_suggestions(diagnostics: list[str]) -> list[Report]:
                 groups.append([])
                 inline = g.group(1).strip()
                 if inline:
-                    inline = _APPLY.match(inline).group(1) if _APPLY.match(inline) else inline
+                    if m := _APPLY.match(inline):
+                        inline = m.group(1)
                     groups[-1].append(inline)
                 continue
             a = _APPLY.match(line)

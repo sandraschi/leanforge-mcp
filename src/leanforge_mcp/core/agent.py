@@ -336,7 +336,7 @@ async def run_subagent(
             failure_reason=f"Lean setup failed: {lean.setup_error}",
         )
 
-    source = initial_source
+    source: str = initial_source
     original_sigs = capture_original_signatures(source)
     attempts: list[Attempt] = []
     last_error = ""
@@ -424,6 +424,15 @@ async def run_subagent(
             await llm.maybe_escalate(turn)
             continue
 
+        # Per-turn results of parsing the answer, filled by one of the two
+        # protocols below. Initialised here so every later use is defined.
+        replace_match: re.Match[str] | None = None
+        stuck_match: re.Match[str] | None = None
+        new_source: str | None = None
+        edit_key = ""
+        old_text = ""
+        new_text = ""
+
         if mode == "whole":
             candidate = extract_whole_proof(response, initial_source)
             if candidate is None:
@@ -498,6 +507,11 @@ async def run_subagent(
                     await on_attempt(agent_index, turn, source, "EDIT_NOT_FOUND", model_used, False)
                 await llm.maybe_escalate(turn)
                 continue
+
+        if new_source is None:
+            # Both protocols `continue` before reaching here without a
+            # candidate; this guard only makes that explicit.
+            continue
 
         # Tamper guard: name-keyed check (permits new helper lemmas/theorems
         # under new names, rejects any change to an original declaration's
