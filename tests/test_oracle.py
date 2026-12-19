@@ -375,3 +375,29 @@ async def test_runner_hammer_result_is_audited(tmp_path):
     st = job.stats_dict
     assert job.status == "failed" and st["hammer"]["solved"] is False
     assert "cannot run" in st["failures"][0] and st["llm_calls"] == 0
+
+
+def test_hammer_drops_self_citing_suggestions():
+    warn = (
+        "proof.lean:2:8: warning: declaration uses 'sorry'\n"
+        "Try these:\n"
+        "  [apply] exact _root_.target\n"
+        "  [apply] exact target\n"
+        "  [apply] simp [target_helper]\n"
+    )
+    (rep,) = hammer.parse_suggestions([warn], forbidden_names={"target"})
+    assert rep.groups == (("simp [target_helper]",),)
+
+
+async def test_runner_hammer_rejects_self_citation_partial(tmp_path):
+    """A `try?` suggestion citing the theorem itself must not become a partial start."""
+    def fn(source, audit_flag, options):
+        if options:
+            return Res(has_sorry=True, warnings=[WARN + "Try this:\n  [apply] exact _root_.target"])
+        return Res(has_sorry=True, facts=BASE)
+
+    job, _, _ = await _run_job(tmp_path, fn)
+    st = job.stats_dict
+    assert st["hammer"]["suggestions"] == 0
+    assert "partial" not in st["hammer"]
+    assert st["hammer"]["solved"] is False
