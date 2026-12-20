@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from leanforge_mcp.core.audit import ConstFact, compare, forbidden_additions
-from leanforge_mcp.core.lean_lexer import extract_signatures
+from leanforge_mcp.core.lean_lexer import _scan_code_mask, extract_signatures
 
 if TYPE_CHECKING:
     from leanforge_mcp.core.lean_client import LeanClient
@@ -95,6 +95,22 @@ Analyse what went wrong, then give a corrected complete file. If the approach ca
 
 _CODE_BLOCK = re.compile(r"```(?:lean4|lean)[ \t]*\n(.*?)```", re.DOTALL)
 _IMPORT_LINE = re.compile(r"^[ \t]*import[ \t]+\S+[^\n]*\n?", re.MULTILINE)
+_OLD_BIGOP = re.compile(r"([∑∏][ \t]+[^,\n∈]+?)[ \t]+in(?=[ \t\n])")
+
+
+def normalize_big_operators(source: str) -> str:
+    """Rewrite removed Mathlib big-operator syntax (`∑ x in s,` / `∏ x in s,`)
+    to `∈` in real code (comments and strings untouched)."""
+    if "∑" not in source and "∏" not in source:
+        return source
+    is_code, _ = _scan_code_mask(source)
+
+    def _sub(m: re.Match[str]) -> str:
+        if not is_code[m.start()]:
+            return m.group(0)
+        return f"{m.group(1)} ∈"
+
+    return _OLD_BIGOP.sub(_sub, source)
 
 
 def whole_proof_prompt(original: str, prev: str | None, error: str) -> str:
@@ -512,6 +528,8 @@ async def run_subagent(
             # Both protocols `continue` before reaching here without a
             # candidate; this guard only makes that explicit.
             continue
+
+        new_source = normalize_big_operators(new_source)
 
         # Tamper guard: name-keyed check (permits new helper lemmas/theorems
         # under new names, rejects any change to an original declaration's
