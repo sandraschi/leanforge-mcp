@@ -19,6 +19,7 @@ from leanforge_mcp.core.audit import ConstFact, axioms_summary, compare, forbidd
 from leanforge_mcp.core.config import Config
 from leanforge_mcp.core.job_manager import JobManager
 from leanforge_mcp.core.lean_client import LeanClient
+from leanforge_mcp.core.lean_lexer import extract_signatures
 from leanforge_mcp.core.llm_client import Budget, LLMClient
 
 logger = logging.getLogger(__name__)
@@ -99,8 +100,9 @@ class Runner:
         (the original when nothing helped).
         """
         info: dict = {"ran": True, "suggestions": 0, "compiles": 1, "solved": False}
+        decl_names = {s.name for s in extract_signatures(oracle.original) if s.name}
         probe = await self.lean.compile(lean_source, options=hammer.OPTIONS)
-        blocks = hammer.parse_suggestions(probe.warnings)
+        blocks = hammer.parse_suggestions(probe.warnings, forbidden_names=decl_names)
         info["suggestions"] = sum(len(r.groups) for r in blocks)
         start = lean_source
         if not info["suggestions"]:
@@ -120,7 +122,12 @@ class Runner:
             if res.proven:
                 info.update(solved=True, tactics=used)
                 return candidate, candidate, info, res.facts
-            if not res.errors and len(hammer.sorry_positions(candidate)) < open_before and start is lean_source:
+            if (
+                not res.errors
+                and len(hammer.sorry_positions(candidate)) < open_before
+                and not any(hammer.references_names(t, decl_names) for t in used)
+                and start is lean_source
+            ):
                 start = candidate
                 info["partial"] = used
         return None, start, info, None
