@@ -70,6 +70,9 @@ The proof loop becomes sound, cost-capped and measured. First recorded proofs:
 - Old Mathlib big-operator syntax (`∑ x in s, f x`, `∏ x in s, f x`) in
   candidates is rewritten to the `∈` form before compiling, in both prompt
   modes. Comments and strings are left alone.
+- Lemma names that Mathlib removed (`le_div_iff`, `div_le_div_iff` and eight more)
+  are replaced by their current `₀` versions before compiling. They caused all 29
+  unknown-lemma failures in the two ladder runs.
 - Type check (pyright) clean again; CI had been red since 2026-12-14.
 - Text damage from earlier PowerShell escaping (mojibake) repaired; backup
   files no longer tracked.

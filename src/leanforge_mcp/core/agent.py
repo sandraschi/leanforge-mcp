@@ -113,6 +113,39 @@ def normalize_big_operators(source: str) -> str:
     return _OLD_BIGOP.sub(_sub, source)
 
 
+# Mathlib renamed these; prover models trained earlier still write the old names and
+# repeat them after "Unknown identifier". Same statements over ordered fields, checked
+# against Mathlib v4.35.0 on 2026-12-22. `div_le_div_iff'` and `div_lt_div_iff'` still
+# exist (for groups), so they are not listed.
+_REMOVED_LEMMAS = {
+    **{f"{n}{p}": f"{n}₀{p}" for n in ("le_div_iff", "div_le_iff", "lt_div_iff", "div_lt_iff") for p in ("", "'")},
+    "div_le_div_iff": "div_le_div_iff₀",
+    "div_lt_div_iff": "div_lt_div_iff₀",
+}
+_IDENTIFIER = re.compile(r"[^\W\d][\w'.!?₀-₉]*")
+# Namespaces that define some of the old names themselves.
+_OLD_NAME_NAMESPACES = re.compile(r"\b(?:open|namespace)\b[^\n]*\b(?:Submodule|EReal|ENNReal|Filter)\b")
+
+
+def rename_removed_lemmas(source: str) -> str:
+    """Replace lemma names that Mathlib removed with their current ones, in real code
+    only. A name the file declares itself, or a namespaced one, is left alone."""
+    if not any(old in source for old in _REMOVED_LEMMAS) or _OLD_NAME_NAMESPACES.search(source):
+        return source
+    own = {m[1] for m in re.finditer(r"\b(?:theorem|lemma|def|abbrev|have|let|obtain)\s+([^\s:({\[]+)", source)}
+    is_code, _ = _scan_code_mask(source)
+
+    def _sub(m: re.Match[str]) -> str:
+        name = m.group(0)
+        if name not in _REMOVED_LEMMAS or name in own or not is_code[m.start()]:
+            return name
+        if m.start() and source[m.start() - 1] == ".":
+            return name
+        return _REMOVED_LEMMAS[name]
+
+    return _IDENTIFIER.sub(_sub, source)
+
+
 def whole_proof_prompt(original: str, prev: str | None, error: str) -> str:
     msg = _WHOLE_TASK.format(source=original.strip())
     if prev and error:
@@ -529,7 +562,7 @@ async def run_subagent(
             # candidate; this guard only makes that explicit.
             continue
 
-        new_source = normalize_big_operators(new_source)
+        new_source = rename_removed_lemmas(normalize_big_operators(new_source))
 
         # Tamper guard: name-keyed check (permits new helper lemmas/theorems
         # under new names, rejects any change to an original declaration's

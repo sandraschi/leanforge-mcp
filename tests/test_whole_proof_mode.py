@@ -5,6 +5,7 @@ import pytest
 from leanforge_mcp.core.agent import (
     extract_whole_proof,
     normalize_big_operators,
+    rename_removed_lemmas,
     run_subagent,
     whole_proof_prompt,
 )
@@ -137,3 +138,47 @@ async def test_big_operators_rewritten_before_compile_in_both_modes():
     res_e = await run_subagent(0, orig, _EditLLM([edit_ans]), lean_edit, max_turns=1)
     assert res_e.proven
     assert "∏ k ∈ Finset.range n, k" in lean_edit.seen[0]
+
+
+def test_removed_lemma_names_are_rewritten():
+    src = "import Mathlib\n\ntheorem t : p := by\n  rw [div_le_div_iff (by positivity) h, ← le_div_iff hc, div_lt_iff' hc]\n"
+    out = rename_removed_lemmas(src)
+    assert "div_le_div_iff₀ (by positivity) h" in out
+    assert "← le_div_iff₀ hc" in out
+    assert "div_lt_iff₀' hc" in out
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "exact le_div_iff_of_neg hc",  # a longer name that still exists
+        "exact le_div_iff₀ hc",  # already current
+        "exact EReal.lt_div_iff h",  # another namespace
+        "exact h.le_div_iff",
+        "exact my_le_div_iff hc",
+        "-- use le_div_iff here",
+        'trace "le_div_iff"',
+    ],
+)
+def test_other_names_are_left_alone(line):
+    src = f"theorem t : p := by\n  {line}\n"
+    assert rename_removed_lemmas(src) == src
+
+
+def test_own_helper_with_an_old_name_is_left_alone():
+    src = "private lemma le_div_iff : q := sorry\ntheorem t : p := by\n  exact le_div_iff\n"
+    assert rename_removed_lemmas(src) == src
+
+
+def test_old_name_is_left_alone_when_its_namespace_is_open():
+    src = "open EReal in\ntheorem t : p := by\n  exact le_div_iff h\n"
+    assert rename_removed_lemmas(src) == src
+
+
+@pytest.mark.asyncio
+async def test_removed_lemma_names_never_reach_the_compiler():
+    orig = "import Mathlib\n\ntheorem t (n : Nat) : True := by\n  sorry\n"
+    answer = "```lean4\ntheorem t (n : Nat) : True := by\n  rw [le_div_iff h]\n```"
+    lean = _Lean()
+    await run_subagent(0, orig, _WholeLLM([answer]), lean, max_turns=1)
+    assert "le_div_iff₀ h" in lean.seen[0]
