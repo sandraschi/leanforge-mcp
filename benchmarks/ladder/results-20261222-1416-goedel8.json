@@ -1,0 +1,185 @@
+{
+  "model": "goedel8",
+  "agents": 2,
+  "turns": 8,
+  "rows": [
+    {
+      "id": "sum_odd",
+      "job_id": "161aca73-d15b-4e3f-ac98-9f280d242574",
+      "status": "complete",
+      "solved_by": "agent",
+      "wall_s": 325.9,
+      "llm_calls": 2,
+      "completion_tokens": 2097,
+      "axioms": {
+        "sum_odd": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ]
+      },
+      "failures": null
+    },
+    {
+      "id": "gauss_sum",
+      "job_id": "14601e25-5969-4c73-b638-111fa6edd4e7",
+      "status": "complete",
+      "solved_by": "agent",
+      "wall_s": 230.5,
+      "llm_calls": 2,
+      "completion_tokens": 3500,
+      "axioms": {
+        "gauss_sum": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ]
+      },
+      "failures": null
+    },
+    {
+      "id": "six_dvd_cube_sub",
+      "job_id": "c633a49b-659c-4f98-95c9-d26201fe71b9",
+      "status": "complete",
+      "solved_by": "agent",
+      "wall_s": 145.3,
+      "llm_calls": 2,
+      "completion_tokens": 2179,
+      "axioms": {
+        "six_dvd_cube_sub": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ]
+      },
+      "failures": null
+    },
+    {
+      "id": "twelve_dvd",
+      "job_id": "22de9a16-2053-4e62-8815-930fbbed15ff",
+      "status": "complete",
+      "solved_by": "agent",
+      "wall_s": 156.0,
+      "llm_calls": 2,
+      "completion_tokens": 3332,
+      "axioms": {
+        "twelve_dvd": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      "failures": null
+    },
+    {
+      "id": "add_recip_ge_two",
+      "job_id": "35ec467d-91b5-4582-a14d-389b30c7e956",
+      "status": "complete",
+      "solved_by": "agent",
+      "wall_s": 598.2,
+      "llm_calls": 9,
+      "completion_tokens": 10178,
+      "axioms": {
+        "add_recip_ge_two": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ]
+      },
+      "failures": null
+    },
+    {
+      "id": "imo_1959_p1",
+      "job_id": "ef82853f-58ae-4a1f-bdd7-f3577b3f3c87",
+      "status": "complete",
+      "solved_by": "agent",
+      "wall_s": 165.4,
+      "llm_calls": 2,
+      "completion_tokens": 3001,
+      "axioms": {
+        "imo_1959_p1": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      "failures": null
+    },
+    {
+      "id": "imo_1964_p1_b",
+      "job_id": "ca34c452-f45e-44a7-ab88-aca73f909229",
+      "status": "complete",
+      "solved_by": "agent",
+      "wall_s": 190.5,
+      "llm_calls": 2,
+      "completion_tokens": 4362,
+      "axioms": {
+        "imo_1964_p1_b": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      "failures": null
+    },
+    {
+      "id": "nicomachus",
+      "job_id": "7ed9f7cd-6193-41cb-b607-614b8a66b231",
+      "status": "failed",
+      "solved_by": null,
+      "wall_s": 1655.3,
+      "llm_calls": 16,
+      "completion_tokens": 94315,
+      "axioms": null,
+      "failures": [
+        "agent 1: Budget exhausted after 8 turns",
+        "agent 0: Budget exhausted after 8 turns"
+      ]
+    },
+    {
+      "id": "sqrt_two_irrational",
+      "job_id": "7e03c71a-2f52-49df-9144-029a7e745ed7",
+      "status": "complete",
+      "solved_by": "agent",
+      "wall_s": 341.4,
+      "llm_calls": 2,
+      "completion_tokens": 10610,
+      "axioms": {
+        "sqrt_two_irrational": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ]
+      },
+      "failures": null
+    },
+    {
+      "id": "primes_infinite",
+      "job_id": "3cbdd570-1949-439d-a19d-40b4e851fd58",
+      "status": "complete",
+      "solved_by": "agent",
+      "wall_s": 175.7,
+      "llm_calls": 2,
+      "completion_tokens": 3092,
+      "axioms": {
+        "primes_infinite": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ]
+      },
+      "failures": null
+    },
+    {
+      "id": "nesbitt",
+      "job_id": "79d5b997-f5d9-4b43-bceb-12d5640c7477",
+      "status": "failed",
+      "solved_by": null,
+      "wall_s": 1449.7,
+      "llm_calls": 16,
+      "completion_tokens": 64478,
+      "axioms": null,
+      "failures": [
+        "agent 0: Budget exhausted after 8 turns",
+        "agent 1: Budget exhausted after 8 turns"
+      ]
+    }
+  ]
+}

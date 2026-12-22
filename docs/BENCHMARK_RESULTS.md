@@ -43,6 +43,7 @@ unclosed namespace) are recorded in the session notes of 2026-11-16.
 | Date | Problem set | Models | Solved | By hammer | LLM calls | Cost | Notes |
 |---|---|---|---|---|---|---|---|
 | 2026-11-21 | Ladder, 11 problems (`benchmarks/ladder/ladder.json`) | Goedel-Prover-V2-8B Q8 (`goedel8`), Ollama, `whole` mode, 2 agents x 8 turns, Lean 4.35 | 7 / 11 | 0 | 78 | $0 (local) | Raw data: `benchmarks/ladder/results-20261121-1422-goedel8.json` |
+| 2026-12-22 | Same ladder, commit `f424b36` | Same model and budget | 9 / 11 | 0 | 57 | $0 (local) | Raw data: `benchmarks/ladder/results-20261222-1416-goedel8.json` |
 
 ### Ladder run 2026-11-21 per problem
 
@@ -82,6 +83,41 @@ Observations (attempts inspected 2026-12-16):
   was recorded as "partial" progress and the file containing it was handed to
   the agents as their starting point instead of the original statement. The
   hammer must drop suggestions that cite the declaration being proved.
+
+### Ladder run 2026-12-22 compared with 2026-11-21
+
+Run after two fixes: old big-operator syntax is rewritten, and self-citing hammer
+suggestions are dropped. Every proved job passed the acceptance audit. One run per
+version, so a difference of one problem can be chance. Wall times (91 min in
+total) are not comparable: Goliath was also compiling and testing proofcraft.
+
+| Problem | Level | 2026-11-21 | 2026-12-22 | Calls before | Calls now | Output tokens now |
+|---|---|---|---|---|---|---|
+| `sum_odd` | warm-up | not proved | proved | 16 | 2 | 2,097 |
+| `gauss_sum` | warm-up | proved | proved | 2 | 2 | 3,500 |
+| `six_dvd_cube_sub` | exercise | proved | proved | 2 | 2 | 2,179 |
+| `twelve_dvd` | exercise | proved | proved | 2 | 2 | 3,332 |
+| `add_recip_ge_two` | exercise | not proved | proved | 16 | 9 | 10,178 |
+| `imo_1959_p1` | olympiad | proved | proved | 2 | 2 | 3,001 |
+| `imo_1964_p1_b` | olympiad | proved | proved | 2 | 2 | 4,362 |
+| `nicomachus` | classic | not proved | not proved | 16 | 16 | 94,315 |
+| `sqrt_two_irrational` | classic | proved | proved | 2 | 2 | 10,610 |
+| `primes_infinite` | classic | proved | proved | 2 | 2 | 3,092 |
+| `nesbitt` | challenge | not proved | not proved | 16 | 16 | 64,478 |
+
+Observations:
+
+- `sum_odd` is a direct result of the rewrite: 16 of 16 stored attempts used the
+  removed syntax in November, none now, and the first compiled attempt was accepted.
+- `add_recip_ge_two` is partly luck. The model hit the same error as in November
+  (unknown identifier `le_div_iff`) and found a proof without that lemma on call 9.
+- `nicomachus` no longer fails on syntax. It now fails with unsolved goals and
+  `omega` errors, so the 8B model does not find the argument within the budget.
+- `nesbitt` fails exactly as before: 9 of 16 attempts use `div_le_div_iff`, which
+  this Mathlib no longer has. `le_div_iff` is gone too (only versions inside other
+  namespaces remain). Current names: `le_div_iff₀`, `div_le_div_iff₀`. Telling the model the current name, or
+  rewriting it, is the next deterministic fix to try.
+- The hammer proposed no circular suggestions any more, and still closed nothing.
 
 Next comparison: the same ladder on tier 2 (`deepseek-flash`, V4.1-Flash-1214)
 with the same budget, to put the free local prover and the cheapest cloud
