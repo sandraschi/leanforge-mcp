@@ -48,6 +48,8 @@ line-length = 120
 target-version = "py312"
 
 [tool.ruff.lint]
+# Lean notation for the natural numbers, used in test sources.
+allowed-confusables = ["ℕ"]
 select = ["E", "F", "W", "I", "B", "S", "UP", "RUF", "T20"]
 ignore = ["S101", "B008", "B904", "S603", "E722", "RUF006", "RUF012", "B024", "S106", "S607", "S324", "E402", "E501"]
 

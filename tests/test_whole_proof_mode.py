@@ -2,7 +2,12 @@
 
 import pytest
 
-from leanforge_mcp.core.agent import extract_whole_proof, run_subagent, whole_proof_prompt
+from leanforge_mcp.core.agent import (
+    extract_whole_proof,
+    normalize_big_operators,
+    run_subagent,
+    whole_proof_prompt,
+)
 from leanforge_mcp.core.config import LLMConfig, LLMTierConfig
 from leanforge_mcp.core.llm_client import LLMClient
 
@@ -97,3 +102,38 @@ async def test_whole_mode_still_rejects_changed_statement():
     res = await run_subagent(0, ORIGINAL, llm, lean, max_turns=2)
     assert not res.proven
     assert lean.seen == []  # tamper guard stopped it before the compiler
+
+
+def test_normalize_big_operators_rewrites_old_syntax_safely():
+    src = (
+        "-- keep comment: ∑ x in s, x\n"
+        "have h1 := ∑ i in Finset.range n, (2 * i + 1)\n"
+        "have h2 := ∏ (k : ℕ) in s, ∑ y in t, k * y\n"
+        "have h3 := ∑ x ∈ s, let y := x in y\n"
+    )
+    out = normalize_big_operators(src)
+    assert "-- keep comment: ∑ x in s, x" in out
+    assert "∑ i ∈ Finset.range n, (2 * i + 1)" in out
+    assert "∏ (k : ℕ) ∈ s, ∑ y ∈ t, k * y" in out
+    assert "∑ x ∈ s, let y := x in y" in out
+
+
+@pytest.mark.asyncio
+async def test_big_operators_rewritten_before_compile_in_both_modes():
+    orig = "import Mathlib\n\ntheorem sum_odd (n : Nat) : True := by\n  sorry\n"
+    # Whole-proof mode
+    whole_ans = "```lean4\ntheorem sum_odd (n : Nat) : True := by\n  have _ := ∑ i in Finset.range n, i\n  simp\n```"
+    lean_whole = _Lean()
+    res_w = await run_subagent(0, orig, _WholeLLM([whole_ans]), lean_whole, max_turns=1)
+    assert res_w.proven
+    assert "∑ i ∈ Finset.range n, i" in lean_whole.seen[0]
+
+    # Edit mode
+    class _EditLLM(_WholeLLM):
+        current_mode = "edit"
+
+    edit_ans = "<<<REPLACE\n  sorry\n===\n  have _ := ∏ k in Finset.range n, k\n  simp\nREPLACE>>>"
+    lean_edit = _Lean()
+    res_e = await run_subagent(0, orig, _EditLLM([edit_ans]), lean_edit, max_turns=1)
+    assert res_e.proven
+    assert "∏ k ∈ Finset.range n, k" in lean_edit.seen[0]

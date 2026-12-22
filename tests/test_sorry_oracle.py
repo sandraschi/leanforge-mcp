@@ -63,12 +63,8 @@ def test_secondary_guard_catches_sorry_in_code() -> None:
 
 def test_secondary_guard_ignores_sorry_in_comments_and_strings() -> None:
     """Prose must not trip the guard -- that was the reason it was regex-shy."""
-    assert not _sorry_in_code(
-        "-- sorry, this one was tricky\ntheorem foo : 1 = 1 := by norm_num\n"
-    )
-    assert not _sorry_in_code(
-        "/-- We are not sorry about this proof. -/\ntheorem foo : 1 = 1 := by rfl\n"
-    )
+    assert not _sorry_in_code("-- sorry, this one was tricky\ntheorem foo : 1 = 1 := by norm_num\n")
+    assert not _sorry_in_code("/-- We are not sorry about this proof. -/\ntheorem foo : 1 = 1 := by rfl\n")
     assert not _sorry_in_code('theorem foo : 1 = 1 := by\n  have s := "sorry"\n  rfl\n')
 
 
@@ -79,8 +75,7 @@ def test_secondary_guard_ignores_sorry_prefixed_identifiers() -> None:
 def test_clean_proof_is_proven() -> None:
     result = CompileResult(
         success=True,
-        has_sorry=bool(WARNING_SORRY_RE.search("")) or _sorry_in_code(
-            "import Mathlib\nexample : 1 + 1 = 2 := by norm_num\n"
-        ),
+        has_sorry=bool(WARNING_SORRY_RE.search(""))
+        or _sorry_in_code("import Mathlib\nexample : 1 + 1 = 2 := by norm_num\n"),
     )
     assert result.proven is True

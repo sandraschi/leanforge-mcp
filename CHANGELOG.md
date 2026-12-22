@@ -64,18 +64,18 @@ The proof loop becomes sound, cost-capped and measured. First recorded proofs:
 
 ### Fixed
 
+- The hammer no longer accepts `try?` suggestions that cite the theorem being
+  proved (`exact _root_.<name> ...`), nor hands such a file to the agents as
+  their starting point.
+- Old Mathlib big-operator syntax (`∑ x in s, f x`, `∏ x in s, f x`) in
+  candidates is rewritten to the `∈` form before compiling, in both prompt
+  modes. Comments and strings are left alone.
 - Type check (pyright) clean again; CI had been red since 2026-12-14.
 - Text damage from earlier PowerShell escaping (mojibake) repaired; backup
   files no longer tracked.
 
 ### Known issues
 
-- The hammer accepts `try?` suggestions that cite the theorem being proved
-  (`exact _root_.<name> ...`) as partial progress and hands that file to the
-  agents as their starting point. Never accepted as a proof, but it misleads
-  the agents.
-- Prover models trained on older Mathlib write `∑ x in s, f x`, which current
-  Mathlib rejects; `sum_odd` failed on this alone.
 - Each turn still pays a full `import Mathlib` (25 to 45 s warm).
 
 ## [0.1.1] -- 2026-10-19
