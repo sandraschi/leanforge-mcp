@@ -29,6 +29,7 @@ are found, and the pass is a no-op.
 from __future__ import annotations
 
 import re
+from collections.abc import Collection
 from dataclasses import dataclass
 
 from leanforge_mcp.core.lean_lexer import _scan_code_mask
@@ -72,7 +73,16 @@ def sorry_positions(source: str) -> list[SorryPos]:
     return [SorryPos(m.start(), masked[: m.start()].rstrip().endswith(":=")) for m in _SORRY.finditer(masked)]
 
 
-def parse_suggestions(diagnostics: list[str]) -> list[Report]:
+def references_names(tactic: str, names: Collection[str]) -> bool:
+    """True when `tactic` mentions any declaration name in `names` as an identifier
+    (including qualified forms like `_root_.<name>`)."""
+    for name in names:
+        if name and re.search(rf"(?<![\w']){re.escape(name)}(?![\w'])", tactic):
+            return True
+    return False
+
+
+def parse_suggestions(diagnostics: list[str], forbidden_names: Collection[str] = ()) -> list[Report]:
     """A Report per "declaration uses sorry" warning, in the order given.
     Declarations without any suggestion are kept: their positions delimit
     which `sorry` belongs to which declaration."""
@@ -95,8 +105,11 @@ def parse_suggestions(diagnostics: list[str]) -> list[Report]:
             a = _APPLY.match(line)
             if a and groups:
                 groups[-1].append(a.group(1))
-        # A suggestion that itself gives up is not a proof.
-        cleaned = tuple(tuple(dict.fromkeys(t for t in g if not _SORRY.search(t))) for g in groups)
+        # A suggestion that gives up or cites the target declaration itself is not a proof.
+        cleaned = tuple(
+            tuple(dict.fromkeys(t for t in g if not _SORRY.search(t) and not references_names(t, forbidden_names)))
+            for g in groups
+        )
         out.append(Report(int(head.group(1)), int(head.group(2)), tuple(g for g in cleaned if g)))
     return out
 
