@@ -44,6 +44,7 @@ unclosed namespace) are recorded in the session notes of 2026-11-16.
 |---|---|---|---|---|---|---|---|
 | 2026-11-21 | Ladder, 11 problems (`benchmarks/ladder/ladder.json`) | Goedel-Prover-V2-8B Q8 (`goedel8`), Ollama, `whole` mode, 2 agents x 8 turns, Lean 4.35 | 7 / 11 | 0 | 78 | $0 (local) | Raw data: `benchmarks/ladder/results-20261121-1422-goedel8.json` |
 | 2026-12-22 | Same ladder, commit `f424b36` | Same model and budget | 9 / 11 | 0 | 57 | $0 (local) | Raw data: `benchmarks/ladder/results-20261222-1416-goedel8.json` |
+| 2026-12-23 | Same ladder, commit `1b19e1d` | Same model and budget | 8 / 11, plus 1 on a rerun | 0 | 55 (+5 in the rerun) | $0 (local) | One problem was invalid in the full run, see below. Raw data: `results-20261223-0038-goedel8.json`, rerun `results-20261223-0101-goedel8.json` |
 
 ### Ladder run 2026-11-21 per problem
 
@@ -118,6 +119,41 @@ Observations:
   namespaces remain). Current names: `le_div_iff₀`, `div_le_div_iff₀`. Telling the model the current name, or
   rewriting it, is the next deterministic fix to try.
 - The hammer proposed no circular suggestions any more, and still closed nothing.
+
+### Ladder run 2026-12-23 compared with 2026-12-22
+
+Run after removed lemma names are rewritten to their current ones. The set of
+proved problems is the same as on 2026-12-22, so the change did not raise the score.
+
+| Problem | 2026-12-22 | 2026-12-23 | Calls before | Calls now |
+|---|---|---|---|---|
+| `sum_odd` | proved | proved | 2 | 7 |
+| `gauss_sum` | proved | proved | 2 | 2 |
+| `six_dvd_cube_sub` | proved | proved | 2 | 2 |
+| `twelve_dvd` | proved | proved | 2 | 2 |
+| `add_recip_ge_two` | proved | invalid (file read error), rerun: proved | 9 | 5 |
+| `imo_1959_p1` | proved | proved | 2 | 4 |
+| `imo_1964_p1_b` | proved | proved | 2 | 2 |
+| `nicomachus` | not proved | not proved | 16 | 16 |
+| `sqrt_two_irrational` | proved | proved | 2 | 2 |
+| `primes_infinite` | proved | proved | 2 | 2 |
+| `nesbitt` | not proved | not proved | 16 | 16 |
+
+Observations:
+
+- Between 00:16 and 00:32 local time Lean could not read some Mathlib files
+  ("failed to read file ... .olean.private"), a different file each time. Cause
+  unknown; the files read fine later. It cost `add_recip_ge_two` its whole run
+  (stopped before the first LLM call) and seven attempts on `sum_odd`,
+  `six_dvd_cube_sub` and `imo_1959_p1`. leanforge reported it as "The submitted
+  file does not compile", which is wrong: such errors should be retried.
+- No attempt failed on an unknown lemma name any more (29 in the two runs before).
+- `nesbitt` and `add_recip_ge_two` now fail one step later: `rw [div_le_div_iff₀ ...]`
+  finds no fraction, because `field_simp` in this Mathlib has already cleared it.
+  12 of 16 `nesbitt` attempts end there.
+- Checked by hand, not a ladder result: one of the model's `nesbitt` proofs compiles
+  without errors when that single `rw` line is deleted.
+- `nicomachus` fails on the mathematics as before.
 
 Next comparison: the same ladder on tier 2 (`deepseek-flash`, V4.1-Flash-1214)
 with the same budget, to put the free local prover and the cheapest cloud

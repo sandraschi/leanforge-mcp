@@ -1,0 +1,24 @@
+{
+  "model": "goedel8",
+  "agents": 2,
+  "turns": 8,
+  "rows": [
+    {
+      "id": "add_recip_ge_two",
+      "job_id": "9ca72b94-1805-46bc-a958-66a14d0cae79",
+      "status": "complete",
+      "solved_by": "agent",
+      "wall_s": 742.4,
+      "llm_calls": 5,
+      "completion_tokens": 8581,
+      "axioms": {
+        "add_recip_ge_two": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ]
+      },
+      "failures": null
+    }
+  ]
+}
