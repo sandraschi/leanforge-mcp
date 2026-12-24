@@ -1,0 +1,191 @@
+{
+  "model": "goedel8",
+  "agents": 2,
+  "turns": 8,
+  "rows": [
+    {
+      "id": "sum_odd",
+      "job_id": "35b985c9-6107-48e4-a821-dcef09f479db",
+      "status": "complete",
+      "solved_by": "agent",
+      "wall_s": 400.3,
+      "llm_calls": 2,
+      "completion_tokens": 2673,
+      "axioms": {
+        "sum_odd": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ]
+      },
+      "failures": null
+    },
+    {
+      "id": "gauss_sum",
+      "job_id": "8ee9613e-92ed-4387-ab87-83dfc1b2da4f",
+      "status": "complete",
+      "solved_by": "agent",
+      "wall_s": 285.9,
+      "llm_calls": 2,
+      "completion_tokens": 2803,
+      "axioms": {
+        "gauss_sum": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ]
+      },
+      "failures": null
+    },
+    {
+      "id": "six_dvd_cube_sub",
+      "job_id": "a6b312d9-1588-4834-8c1f-bbb4d4d2ac2c",
+      "status": "complete",
+      "solved_by": "agent",
+      "wall_s": 329.6,
+      "llm_calls": 2,
+      "completion_tokens": 2175,
+      "axioms": {
+        "six_dvd_cube_sub": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ]
+      },
+      "failures": null
+    },
+    {
+      "id": "twelve_dvd",
+      "job_id": "e0486f1a-839c-4b34-b26a-28a10494a5f9",
+      "status": "complete",
+      "solved_by": "agent",
+      "wall_s": 287.7,
+      "llm_calls": 2,
+      "completion_tokens": 3554,
+      "axioms": {
+        "twelve_dvd": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      "failures": null
+    },
+    {
+      "id": "add_recip_ge_two",
+      "job_id": "1929673e-2797-493c-83d7-daeadb41e3e9",
+      "status": "complete",
+      "solved_by": "agent",
+      "wall_s": 553.5,
+      "llm_calls": 2,
+      "completion_tokens": 1882,
+      "axioms": {
+        "add_recip_ge_two": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ]
+      },
+      "failures": null
+    },
+    {
+      "id": "imo_1959_p1",
+      "job_id": "b8a954ed-9f2f-496c-af65-47530d142f4e",
+      "status": "complete",
+      "solved_by": "agent",
+      "wall_s": 332.2,
+      "llm_calls": 2,
+      "completion_tokens": 4425,
+      "axioms": {
+        "imo_1959_p1": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      "failures": null
+    },
+    {
+      "id": "imo_1964_p1_b",
+      "job_id": "3bfcb1eb-3c6a-4496-b126-b0a58683919c",
+      "status": "complete",
+      "solved_by": "agent",
+      "wall_s": 256.0,
+      "llm_calls": 2,
+      "completion_tokens": 5950,
+      "axioms": {
+        "imo_1964_p1_b": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      "failures": null
+    },
+    {
+      "id": "nicomachus",
+      "job_id": "5802c515-e5a3-4427-94e3-1b55031854cf",
+      "status": "complete",
+      "solved_by": "agent",
+      "wall_s": 386.6,
+      "llm_calls": 3,
+      "completion_tokens": 13854,
+      "axioms": {
+        "nicomachus": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ]
+      },
+      "failures": null
+    },
+    {
+      "id": "sqrt_two_irrational",
+      "job_id": "9322fcde-c712-4d9c-8331-68a3d0fbb7d4",
+      "status": "complete",
+      "solved_by": "agent",
+      "wall_s": 262.8,
+      "llm_calls": 2,
+      "completion_tokens": 2300,
+      "axioms": {
+        "sqrt_two_irrational": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ]
+      },
+      "failures": null
+    },
+    {
+      "id": "primes_infinite",
+      "job_id": "8c8ae327-e3a5-46dc-8340-06790f460fd6",
+      "status": "complete",
+      "solved_by": "agent",
+      "wall_s": 248.5,
+      "llm_calls": 2,
+      "completion_tokens": 2434,
+      "axioms": {
+        "primes_infinite": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ]
+      },
+      "failures": null
+    },
+    {
+      "id": "nesbitt",
+      "job_id": "e556c7bd-b672-4c3d-a13a-9153b1532fac",
+      "status": "complete",
+      "solved_by": "agent",
+      "wall_s": 262.8,
+      "llm_calls": 2,
+      "completion_tokens": 4480,
+      "axioms": {
+        "nesbitt": [
+          "propext",
+          "Classical.choice",
+          "Quot.sound"
+        ]
+      },
+      "failures": null
+    }
+  ]
+}

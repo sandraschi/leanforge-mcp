@@ -45,6 +45,7 @@ unclosed namespace) are recorded in the session notes of 2026-11-16.
 | 2026-11-21 | Ladder, 11 problems (`benchmarks/ladder/ladder.json`) | Goedel-Prover-V2-8B Q8 (`goedel8`), Ollama, `whole` mode, 2 agents x 8 turns, Lean 4.35 | 7 / 11 | 0 | 78 | $0 (local) | Raw data: `benchmarks/ladder/results-20261121-1422-goedel8.json` |
 | 2026-12-22 | Same ladder, commit `f424b36` | Same model and budget | 9 / 11 | 0 | 57 | $0 (local) | Raw data: `benchmarks/ladder/results-20261222-1416-goedel8.json` |
 | 2026-12-23 | Same ladder, commit `1b19e1d` | Same model and budget | 8 / 11, plus 1 on a rerun | 0 | 55 (+5 in the rerun) | $0 (local) | One problem was invalid in the full run, see below. Raw data: `results-20261223-0038-goedel8.json`, rerun `results-20261223-0101-goedel8.json` |
+| 2026-12-24 | Same ladder, commit `77cc2e8` | Same model and budget | 11 / 11 | 0 | 23 | $0 (local) | Raw data: `benchmarks/ladder/results-20261224-0606-goedel8.json` |
 
 ### Ladder run 2026-11-21 per problem
 
@@ -154,6 +155,41 @@ Observations:
 - Checked by hand, not a ladder result: one of the model's `nesbitt` proofs compiles
   without errors when that single `rw` line is deleted.
 - `nicomachus` fails on the mathematics as before.
+
+### Ladder run 2026-12-24: all 11, and all four runs side by side
+
+Run after superfluous `rw` steps are dropped and unreadable library files retried.
+All 11 proofs passed the acceptance audit with standard axioms only. Proved? (LLM calls):
+
+| Problem | 2026-11-21 | 2026-12-22 | 2026-12-23 | 2026-12-24 |
+|---|---|---|---|---|
+| `sum_odd` | no (16) | yes (2) | yes (7) | yes (2) |
+| `gauss_sum` | yes (2) | yes (2) | yes (2) | yes (2) |
+| `six_dvd_cube_sub` | yes (2) | yes (2) | yes (2) | yes (2) |
+| `twelve_dvd` | yes (2) | yes (2) | yes (2) | yes (2) |
+| `add_recip_ge_two` | no (16) | yes (9) | yes (5), rerun | yes (2) |
+| `imo_1959_p1` | yes (2) | yes (2) | yes (4) | yes (2) |
+| `imo_1964_p1_b` | yes (2) | yes (2) | yes (2) | yes (2) |
+| `nicomachus` | no (16) | no (16) | no (16) | yes (3) |
+| `sqrt_two_irrational` | yes (2) | yes (2) | yes (2) | yes (2) |
+| `primes_infinite` | yes (2) | yes (2) | yes (2) | yes (2) |
+| `nesbitt` | no (16) | no (16) | no (16) | yes (2) |
+
+How much of this is the software, and how much is chance:
+
+- `nesbitt` was proved on its first candidate. Every earlier candidate had an obsolete
+  `rw` after `field_simp`; the accepted proof has none in that place. That fits the
+  repair, but this run did not record whether the repair or the model left it out.
+  Separately, the repair was tested on one stored failed `nesbitt` attempt from
+  2026-12-23: it became a complete proof that passes the audit.
+- `add_recip_ge_two`: same pattern, same caveat.
+- `nicomachus` is probably a lucky draw. Nothing in the changes targets it, and it
+  used the whole budget without success in the three runs before.
+- One run per version. 11 of 11 is not a promise for the next run, and these are known
+  theorems that may be in the model's training data. It says nothing about open problems.
+
+The ladder is now too easy to measure progress with this budget. It needs harder
+problems, and stats should record when a repair was used.
 
 Next comparison: the same ladder on tier 2 (`deepseek-flash`, V4.1-Flash-1214)
 with the same budget, to put the free local prover and the cheapest cloud
