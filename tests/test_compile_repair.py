@@ -121,6 +121,7 @@ async def test_proof_that_only_has_a_finished_rewrite_too_many_is_accepted():
     res = await run_subagent(0, ORIGINAL, _LLM(ANSWER), lean, max_turns=1)
     assert res.proven
     assert "rw [foo]" not in res.final_source and "rfl" in res.final_source
+    assert res.repairs == ["superfluous rw"]
 
 
 @pytest.mark.asyncio
@@ -140,3 +141,17 @@ async def test_unreadable_library_does_not_count_against_the_proof():
     res = await run_subagent(0, ORIGINAL, llm, lean, max_turns=2)
     assert res.proven  # the same proof is compiled again, not skipped as a repeat
     assert "could not read" not in llm.prompts[1]
+
+
+@pytest.mark.asyncio
+async def test_repairs_of_the_accepted_proof_are_named():
+    answer = "```lean4\ntheorem t (a : Nat) : a = a := by\n  have := ∑ i in s, i\n  exact le_div_iff h\n```"
+    res = await run_subagent(0, ORIGINAL, _LLM(answer), _Lean(lambda s: OK), max_turns=1)
+    assert res.proven and res.repairs == ["big operator syntax", "lemma names"]
+
+
+@pytest.mark.asyncio
+async def test_untouched_proof_has_no_repairs():
+    answer = "```lean4\ntheorem t (a : Nat) : a = a := by\n  rfl\n```"
+    res = await run_subagent(0, ORIGINAL, _LLM(answer), _Lean(lambda s: OK), max_turns=1)
+    assert res.proven and res.repairs == []

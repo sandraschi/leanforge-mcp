@@ -270,6 +270,7 @@ class Runner:
 
         if result and result.proven:
             stats["solved_by"] = "agent"
+            stats["repairs"] = result.repairs
             if oracle is not None:
                 stats.update(audit="passed", axioms=axioms_summary(result.facts))
         await save_stats()

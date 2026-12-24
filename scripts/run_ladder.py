@@ -35,6 +35,7 @@ async def main() -> None:
     ap.add_argument("--model", default="goedel8", help="Ollama model for tier 1 (whole-proof mode)")
     ap.add_argument("--agents", type=int, default=2)
     ap.add_argument("--turns", type=int, default=6)
+    ap.add_argument("--ladder", default="ladder", help="problem file in benchmarks/ladder: ladder or ladder-hard")
     ap.add_argument("--only", default="", help="comma-separated problem ids")
     ap.add_argument("--no-hammer", action="store_true")
     args = ap.parse_args()
@@ -54,7 +55,7 @@ async def main() -> None:
     cfg.agent.escalate_to_tier2_after = 10**6
     cfg.agent.hammer = not args.no_hammer
 
-    ladder = json.loads((ROOT / "benchmarks" / "ladder" / "ladder.json").read_text(encoding="utf-8"))
+    ladder = json.loads((ROOT / "benchmarks" / "ladder" / f"{args.ladder}.json").read_text(encoding="utf-8"))
     wanted = {s for s in args.only.split(",") if s}
     problems = [p for p in ladder["problems"] if not wanted or p["id"] in wanted]
 
@@ -89,6 +90,7 @@ async def main() -> None:
             "job_id": job_id,
             "status": job.status,
             "solved_by": stats.get("solved_by"),
+            "repairs": stats.get("repairs"),
             "wall_s": round(time.monotonic() - t, 1),
             "llm_calls": stats.get("llm_calls"),
             "completion_tokens": stats.get("completion_tokens"),
@@ -99,9 +101,17 @@ async def main() -> None:
         print(json.dumps(row, ensure_ascii=False), flush=True)
 
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M")
-    out = ROOT / "benchmarks" / "ladder" / f"results-{stamp}-{args.model.replace(':', '_')}.json"
+    out = (
+        ROOT
+        / "benchmarks"
+        / "ladder"
+        / f"results-{'hard-' if args.ladder == 'ladder-hard' else ''}{stamp}-{args.model.replace(':', '_')}.json"
+    )
     out.write_text(
-        json.dumps({"model": args.model, "agents": args.agents, "turns": args.turns, "rows": out_rows}, indent=2)
+        json.dumps(
+            {"ladder": args.ladder, "model": args.model, "agents": args.agents, "turns": args.turns, "rows": out_rows},
+            indent=2,
+        )
         + "\n",
         encoding="utf-8",
         newline="\n",

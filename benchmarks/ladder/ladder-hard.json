@@ -1,0 +1,94 @@
+{
+  "name": "leanforge hard ladder",
+  "about": "Eleven harder theorems, added 2026-12-24 after the first ladder reached 11 of 11. Level 4 needs one idea, level 5 is hard for a small prover, level 6 is a stretch where 0 is the expected result. All are known theorems and may be in a model's training data. Statements were written by hand and checked to compile with `sorry`.",
+  "problems": [
+    {
+      "id": "coins_3_5",
+      "level": 4,
+      "title": "Paying with 3s and 5s",
+      "plain": "Every amount from 8 upwards can be paid exactly with coins worth 3 and 5.",
+      "why": "Easy to see for 8, 9 and 10; after that, add one more 3. The prover has to turn 'and so on' into an argument.",
+      "lean": "import Mathlib\n\ntheorem coins_3_5 (n : ℕ) (hn : 8 ≤ n) : ∃ a b : ℕ, 3 * a + 5 * b = n := by\n  sorry\n"
+    },
+    {
+      "id": "fib_squares",
+      "level": 4,
+      "title": "Squares of Fibonacci numbers",
+      "plain": "Add up the squares of the Fibonacci numbers 1, 1, 2, 3, 5, ...: the total is always the product of the last one and the next one. 1+1+4+9+25 = 40 = 5 x 8.",
+      "why": "The squares tile a rectangle, the picture behind the golden spiral.",
+      "lean": "import Mathlib\n\ntheorem fib_squares (n : ℕ) : ∑ i ∈ Finset.range (n + 1), Nat.fib i ^ 2 = Nat.fib n * Nat.fib (n + 1) := by\n  sorry\n"
+    },
+    {
+      "id": "inv_squares_lt_two",
+      "level": 4,
+      "title": "1 + 1/4 + 1/9 + ... never reaches 2",
+      "plain": "However many of the fractions 1/1, 1/4, 1/9, 1/16, ... you add, the total stays below 2.",
+      "why": "Plain induction fails: you have to prove something stronger to get it to work. That is a real idea, not a calculation.",
+      "lean": "import Mathlib\n\ntheorem inv_squares_lt_two (n : ℕ) : ∑ k ∈ Finset.range n, 1 / ((k : ℝ) + 1) ^ 2 < 2 := by\n  sorry\n"
+    },
+    {
+      "id": "sqrt2_add_sqrt3",
+      "level": 4,
+      "title": "Two irrational numbers added",
+      "plain": "The square root of 2 plus the square root of 3 is not a fraction.",
+      "why": "Sums of irrational numbers can be rational, so this needs its own argument. The library knows each root, not the sum.",
+      "lean": "import Mathlib\n\ntheorem sqrt2_add_sqrt3 : Irrational (Real.sqrt 2 + Real.sqrt 3) := by\n  sorry\n"
+    },
+    {
+      "id": "schur",
+      "level": 5,
+      "title": "Schur's inequality",
+      "plain": "For numbers a, b, c that are not negative, a(a-b)(a-c) + b(b-a)(b-c) + c(c-a)(c-b) is never negative.",
+      "why": "The usual tools for inequalities fail here; you have to sort the three numbers first.",
+      "lean": "import Mathlib\n\ntheorem schur (a b c : ℝ) (ha : 0 ≤ a) (hb : 0 ≤ b) (hc : 0 ≤ c) :\n    0 ≤ a * (a - b) * (a - c) + b * (b - a) * (b - c) + c * (c - a) * (c - b) := by\n  sorry\n"
+    },
+    {
+      "id": "primes_3_mod_4",
+      "level": 5,
+      "title": "Primes that leave remainder 3",
+      "plain": "There are infinitely many primes that leave remainder 3 when divided by 4: 3, 7, 11, 19, 23, ...",
+      "why": "Euclid's idea with a twist. Mathlib has a far stronger theorem (Dirichlet), so citing it is a fair way out.",
+      "lean": "import Mathlib\n\ntheorem primes_3_mod_4 (N : ℕ) : ∃ p, N < p ∧ Nat.Prime p ∧ p % 4 = 3 := by\n  sorry\n"
+    },
+    {
+      "id": "imo_1983_p6",
+      "level": 5,
+      "title": "International Mathematical Olympiad 1983, Problem 6",
+      "plain": "For the sides a, b, c of a triangle, a²b(a-b) + b²c(b-c) + c²a(c-a) is never negative.",
+      "why": "Its short solution won a special prize in 1983.",
+      "lean": "import Mathlib\n\ntheorem imo_1983_p6 (a b c : ℝ) (ha : 0 < a) (hb : 0 < b) (hc : 0 < c)\n    (h₁ : c < a + b) (h₂ : b < a + c) (h₃ : a < b + c) :\n    0 ≤ a ^ 2 * b * (a - b) + b ^ 2 * c * (b - c) + c ^ 2 * a * (c - a) := by\n  sorry\n"
+    },
+    {
+      "id": "imo_1969_p1",
+      "level": 5,
+      "title": "International Mathematical Olympiad 1969, Problem 1",
+      "plain": "There are infinitely many numbers a such that n⁴ + a is never prime, whatever n is.",
+      "why": "The prover has to find such numbers itself and then factor the expression.",
+      "lean": "import Mathlib\n\ntheorem imo_1969_p1 (N : ℕ) : ∃ a, N < a ∧ ∀ n : ℕ, ¬ Nat.Prime (n ^ 4 + a) := by\n  sorry\n"
+    },
+    {
+      "id": "imo_1977_p6",
+      "level": 6,
+      "title": "International Mathematical Olympiad 1977, Problem 6",
+      "plain": "If a function on the natural numbers satisfies f(n+1) > f(f(n)) for every n, it must be f(n) = n.",
+      "why": "Almost nothing is given and everything follows. No calculation helps.",
+      "lean": "import Mathlib\n\ntheorem imo_1977_p6 (f : ℕ → ℕ) (h : ∀ n, f (f n) < f (n + 1)) : ∀ n, f n = n := by\n  sorry\n"
+    },
+    {
+      "id": "imo_1979_p1",
+      "level": 6,
+      "title": "International Mathematical Olympiad 1979, Problem 1",
+      "plain": "Write 1 - 1/2 + 1/3 - 1/4 + ... + 1/1319 as a fraction p/q. Then p is a multiple of 1979.",
+      "why": "The numbers are far too big to try. You need to pair the terms cleverly.",
+      "lean": "import Mathlib\n\ntheorem imo_1979_p1 (p q : ℕ) (hq : 0 < q)\n    (h : ∑ k ∈ Finset.Icc (1 : ℕ) 1319, (-1 : ℝ) ^ (k + 1) * (1 / (k : ℝ)) = (p : ℝ) / (q : ℝ)) : 1979 ∣ p := by\n  sorry\n"
+    },
+    {
+      "id": "imo_1988_p6",
+      "level": 6,
+      "title": "International Mathematical Olympiad 1988, Problem 6",
+      "plain": "If ab + 1 divides a² + b², the quotient is a perfect square.",
+      "why": "The most famous olympiad problem of all. It needs a method most contestants had never seen (Vieta jumping).",
+      "lean": "import Mathlib\n\ntheorem imo_1988_p6 (a b : ℕ) (ha : 0 < a) (hb : 0 < b) (h : a * b + 1 ∣ a ^ 2 + b ^ 2) :\n    ∃ x : ℕ, a ^ 2 + b ^ 2 = x ^ 2 * (a * b + 1) := by\n  sorry\n"
+    }
+  ]
+}

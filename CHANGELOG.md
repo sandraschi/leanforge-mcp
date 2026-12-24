@@ -46,6 +46,10 @@ The proof loop becomes sound, cost-capped and measured. First recorded proofs:
   (same code path as `submit_theorem`), `scripts/proof_gallery.py` (HTML page
   for non-mathematicians), and `benchmarks/ollama/goedel8.Modelfile`.
 
+- A second, harder ladder (`benchmarks/ladder/ladder-hard.json`, run with
+  `scripts/run_ladder.py --ladder ladder-hard`). Job stats name the automatic repairs
+  that are part of an accepted proof (`repairs`).
+
 ### Changed
 
 - Lean workspace moved to Lean and Mathlib 4.35 (`workspace/lf435`): kernel

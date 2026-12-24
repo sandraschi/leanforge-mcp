@@ -232,6 +232,8 @@ class SubagentResult:
     failure_reason: str = ""
     # Audit facts of the accepted file (core/audit.py); None without an oracle.
     facts: dict[str, ConstFact] | None = None
+    # Automatic changes leanforge made on the way to the accepted proof.
+    repairs: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -425,6 +427,7 @@ async def run_subagent(
     failed_strategies: list[tuple[str, str]] = []  # (tactic snippet, error class), deduped
     llm_errors_in_a_row = 0
     prev_whole: str | None = None  # last whole-proof candidate (whole mode only)
+    repairs: list[str] = []  # automatic changes that are part of `source`
 
     logger.info("Subagent %d starting, max_turns=%d", agent_index, max_turns)
 
@@ -592,7 +595,13 @@ async def run_subagent(
             # candidate; this guard only makes that explicit.
             continue
 
-        new_source = rename_removed_lemmas(normalize_big_operators(new_source))
+        # In whole mode every candidate is a new file; an edit keeps what is there already.
+        turn_repairs = [] if mode == "whole" else list(repairs)
+        for label, fix in (("big operator syntax", normalize_big_operators), ("lemma names", rename_removed_lemmas)):
+            fixed = fix(new_source)
+            if fixed != new_source and label not in turn_repairs:
+                turn_repairs.append(label)
+            new_source = fixed
 
         # Tamper guard: name-keyed check (permits new helper lemmas/theorems
         # under new names, rejects any change to an original declaration's
@@ -663,6 +672,7 @@ async def run_subagent(
                 if accepted:
                     logger.info("Subagent %d turn %d: proof holds without a superfluous rw", agent_index, turn)
                     new_source, result = shorter, second
+                    turn_repairs.append("superfluous rw")
 
         if violations:
             verdict = "AUDIT_REJECTED: " + " ".join(violations)
@@ -680,6 +690,7 @@ async def run_subagent(
             continue
 
         source = new_source
+        repairs = turn_repairs
         compiler_output = result.error_message or "(no errors)"
 
         att = Attempt(
@@ -702,6 +713,7 @@ async def run_subagent(
                 final_source=source,
                 attempts=attempts,
                 facts=getattr(result, "facts", None),
+                repairs=repairs,
             )
 
         last_error = result.error_message
