@@ -146,6 +146,36 @@ def rename_removed_lemmas(source: str) -> str:
     return _IDENTIFIER.sub(_sub, source)
 
 
+_FAILED_REWRITE = re.compile(
+    r"^proof\.lean:(\d+):(\d+): error: Tactic `rewrite` failed: Did not find an occurrence", re.MULTILINE
+)
+_REWRITE_LINE = re.compile(r"^(\s*rw \[)(.*)(\](?: at [^\[\]]+)?)\s*$")
+
+
+def drop_failed_rewrites(source: str, error: str) -> str | None:
+    """Source without the `rw` rules that found nothing to rewrite, or None if there
+    are none on a line of their own. Newer Mathlib tactics (`field_simp` above all)
+    often do the step already that an older proof spells out next."""
+    lines = source.split("\n")
+    changed = False
+    for m in _FAILED_REWRITE.finditer(error):
+        row, col = int(m[1]) - 1, int(m[2])
+        rw = _REWRITE_LINE.match(lines[row]) if row < len(lines) else None
+        if rw is None:
+            continue
+        kept: list[str] = []
+        depth, start, body = 0, 0, rw[2] + ","
+        for i, ch in enumerate(body):
+            depth += (ch in "([{⟨") - (ch in ")]}⟩")
+            if ch == "," and depth == 0:
+                if not len(rw[1]) + start <= col <= len(rw[1]) + i:
+                    kept.append(body[start:i].strip())
+                start = i + 1
+        lines[row] = f"{rw[1]}{', '.join(kept)}{rw[3]}" if kept else "\0"
+        changed = True
+    return "\n".join(ln for ln in lines if ln != "\0") if changed else None
+
+
 def whole_proof_prompt(original: str, prev: str | None, error: str) -> str:
     msg = _WHOLE_TASK.format(source=original.strip())
     if prev and error:
@@ -611,6 +641,28 @@ async def run_subagent(
         else:
             result = await lean.compile(new_source)
             violations = []
+
+        if getattr(result, "unreadable", False):
+            # Not the proof's fault: keep file, error and memory of tried edits as they were.
+            logger.warning("Subagent %d turn %d: %s", agent_index, turn, result.error_message)
+            if on_attempt:
+                await on_attempt(agent_index, turn, source, "LEAN_FILE_UNREADABLE", model_used, False)
+            continue
+
+        if not result.proven and not violations:
+            # Try once without rewrites that found nothing to do. Only a finished, audited
+            # proof counts; otherwise the model sees the error of what it wrote.
+            shorter = drop_failed_rewrites(new_source, result.error_message)
+            if shorter is not None:
+                if oracle is not None:
+                    second = await lean.compile(shorter, audit=True)
+                    accepted = second.proven and not compare(oracle.baseline, second.facts, final=True)
+                else:
+                    second = await lean.compile(shorter)
+                    accepted = second.proven
+                if accepted:
+                    logger.info("Subagent %d turn %d: proof holds without a superfluous rw", agent_index, turn)
+                    new_source, result = shorter, second
 
         if violations:
             verdict = "AUDIT_REJECTED: " + " ".join(violations)

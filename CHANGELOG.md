@@ -70,6 +70,11 @@ The proof loop becomes sound, cost-capped and measured. First recorded proofs:
 - Old Mathlib big-operator syntax (`∑ x in s, f x`, `∏ x in s, f x`) in
   candidates is rewritten to the `∈` form before compiling, in both prompt
   modes. Comments and strings are left alone.
+- A proof that fails only because a `rw` step has nothing left to rewrite is compiled
+  again without that step, and accepted if it then passes the full audit.
+- When Lean cannot read a library file, the compile is retried twice. If it stays
+  unreadable, the job says so instead of "The submitted file does not compile", and
+  the attempt is not held against the proof.
 - Lemma names that Mathlib removed (`le_div_iff`, `div_le_div_iff` and eight more)
   are replaced by their current `₀` versions before compiling. They caused all 29
   unknown-lemma failures in the two ladder runs.

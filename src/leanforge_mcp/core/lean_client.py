@@ -39,6 +39,11 @@ _WORKSPACE_BROKEN_RE = re.compile(
 )
 
 
+# Lean sometimes cannot open a library file that is there (seen 2026-12-23 on
+# Windows, a different Mathlib file each time, for about a quarter of an hour).
+_UNREADABLE_RE = re.compile(r"failed to read file '[^']*\.(?:olean|ilean|ir)\b", re.IGNORECASE)
+
+
 # Options applied to every compile. autoImplicit is off, as in Mathlib: with
 # Lean's default (on), a misspelled name in a STATEMENT silently becomes a
 # universally quantified variable, and the job would then prove a different
@@ -117,6 +122,8 @@ class CompileResult:
     # and the audit block ran; None otherwise. See core/audit.py.
     facts: dict[str, ConstFact] | None = None
     timed_out: bool = False
+    # Lean could not read a library file, even after retries. Says nothing about the source.
+    unreadable: bool = False
     elapsed: float = 0.0
 
     @property
@@ -155,6 +162,8 @@ class LeanClient:
         # Gate concurrent Lean processes -- each loads Mathlib and can use GBs of RAM.
         # On 64GB Goliath, default to 4 concurrent compiles regardless of agent count.
         self._sem = compile_semaphore or asyncio.Semaphore(4)
+        # Pauses (seconds) before compiling again after an unreadable library file.
+        self.read_retry_delays: tuple[float, ...] = (5, 30)
 
         # Setup state
         self.setup_in_progress = False
@@ -230,7 +239,33 @@ class LeanClient:
         `CompileResult.facts`; audit output is stripped from everything else.
         options are passed to Lean as `-D name=value` (trusted, set by
         leanforge, never by the agent), e.g. {"autoTry.onSorry": "true"}.
+
+        A library file that cannot be read is retried; if it stays unreadable
+        the result has `unreadable` set and an error that says so.
         """
+        result = await self._compile_once(source, audit=audit, timeout=timeout, options=options)
+        for delay in self.read_retry_delays:
+            if result.success or not _UNREADABLE_RE.search(result.error_message):
+                return result
+            logger.warning("Lean could not read a library file, trying again in %ss", delay)
+            await asyncio.sleep(delay)
+            result = await self._compile_once(source, audit=audit, timeout=timeout, options=options)
+        if not result.success and _UNREADABLE_RE.search(result.error_message):
+            result.unreadable = True
+            result.errors = [
+                "Lean could not read one of its library files, also after retries. This is a problem with "
+                f"the Lean workspace or the disk, not a problem with your theorem. {result.error_message[:300]}"
+            ]
+        return result
+
+    async def _compile_once(
+        self,
+        source: str,
+        audit: bool = False,
+        timeout: int | None = None,
+        options: dict[str, str] | None = None,
+    ) -> CompileResult:
+        """One Lean run, see `compile`."""
         nonce = new_nonce() if audit else ""
         text = with_audit(source, nonce) if audit else source
         limit = timeout or self.timeout

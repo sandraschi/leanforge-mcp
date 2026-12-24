@@ -200,7 +200,9 @@ class Runner:
                 base = await self.lean.compile(lean_source, audit=True)
                 if base.errors or base.facts is None:
                     reason = (
-                        "The submitted file does not compile (fix the statement first)."
+                        "Lean could not read one of its library files. Your theorem was not checked; try again later."
+                        if getattr(base, "unreadable", False)
+                        else "The submitted file does not compile (fix the statement first)."
                         if base.errors
                         else "The acceptance audit could not run on the submitted file."
                     )
